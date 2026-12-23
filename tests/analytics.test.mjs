@@ -10,7 +10,7 @@ import vm from 'node:vm';
 import { parseChecklist } from '../lib/progress.mjs';
 import { createPricingStore, estimateCost, parseOfficialPricing, parsePartnerPricing, resolveRate } from '../lib/pricing.mjs';
 import { createQuotaTracker } from '../lib/quota.mjs';
-import { evictAnalyticsIdleCaches, flushPendingAnalyticsWrites, requestEvents, resolveUsageDataDirs, usageDashboard } from '../lib/analytics.mjs';
+import { evictAnalyticsIdleCaches, flushPendingAnalyticsWrites, forEachQuotaRequest, hasExplicitQuotaEmail, requestEvents, resolveUsageDataDirs, usageDashboard } from '../lib/analytics.mjs';
 import { classifyCheckpoint, readDatabase } from '../lib/database.mjs';
 import { annotateCacheAnomalies, robustPeakTps, summarizeRequests } from '../lib/dashboard.mjs';
 import { conversationStateFilesStamp, startNativeIntegration } from '../lib/native-host.mjs';
@@ -1674,4 +1674,146 @@ test('SQLite cold index hydrates after eviction and invalidates when db-events-c
   const reloaded = usageDashboard(profile, { ...options });
   const newReq = reloaded.requests.find(r => r.id === 'req-new-1h');
   assert.equal(newReq?.inputTokens, 777);
+});
+
+test('sqliteOnly mode migrates legacy JSON once, never rewrites JSON on updates, and archives deleted DBs into SQLite', async t => {
+  const profile = mkdtempSync(join(tmpdir(), 'agy-sqlite-only-'));
+  t.after(async () => {
+    await flushPendingAnalyticsWrites({ timeoutMs: 0 });
+    rmSync(profile, { recursive: true, force: true });
+  });
+  const nowSec = Math.floor(Date.now() / 1000);
+  writeSyntheticConversationDb(profile, 'conv-a', { requestId: 'req-a1', inTok: 100, sec: nowSec - 600 });
+  const cacheDir = join(profile, 'plugin_data', 'agy-powertools');
+  const jsonPath = join(cacheDir, 'db-events-cache.json');
+  const archivePath = join(cacheDir, 'usage-history-cache.json');
+  const options = { includeCliUsage: false, includeT3Acp: false, includeOrcaAcp: false, includeExternalAcp: false, maxAgeMs: 0 };
+
+  // Seed legacy JSON caches first
+  usageDashboard(profile, { ...options, force: true });
+  await flushPendingAnalyticsWrites({ timeoutMs: 0 });
+  const initJsonMtime = statSync(jsonPath).mtimeMs;
+  const initArchiveMtime = existsSync(archivePath) ? statSync(archivePath).mtimeMs : null;
+
+  // Migrate into sqliteOnly mode
+  await new Promise(r => setTimeout(r, 30));
+  usageDashboard(join(profile, 'reset-key'), { ...options });
+  const migrated = usageDashboard(profile, { ...options, sqliteOnly: true });
+  assert.deepEqual(migrated.requests.map(r => r.id), ['req-a1']);
+
+  // Add a new conversation and delete conv-a under sqliteOnly mode
+  await new Promise(r => setTimeout(r, 30));
+  writeSyntheticConversationDb(profile, 'conv-b', { requestId: 'req-b1', inTok: 200, sec: nowSec - 120 });
+  rmSync(join(profile, 'conversations', 'conv-a.db'));
+  const updated = usageDashboard(profile, { ...options, sqliteOnly: true, force: true });
+  assert.deepEqual(updated.requests.map(r => r.id).sort(), ['req-a1', 'req-b1']);
+
+  // Legacy JSON files must NOT have been rewritten in sqliteOnly mode
+  assert.equal(statSync(jsonPath).mtimeMs, initJsonMtime);
+  if (initArchiveMtime !== null) {
+    assert.equal(statSync(archivePath).mtimeMs, initArchiveMtime);
+  } else {
+    assert.equal(existsSync(archivePath), false);
+  }
+});
+
+test('forEachQuotaRequest and streaming quota.observe match array-based quota.observe exactly', async t => {
+  const profile = mkdtempSync(join(tmpdir(), 'agy-quota-stream-'));
+  const trackerA = mkdtempSync(join(tmpdir(), 'agy-qt-a-'));
+  const trackerB = mkdtempSync(join(tmpdir(), 'agy-qt-b-'));
+  t.after(async () => {
+    await flushPendingAnalyticsWrites({ timeoutMs: 0 });
+    rmSync(profile, { recursive: true, force: true });
+    rmSync(trackerA, { recursive: true, force: true });
+    rmSync(trackerB, { recursive: true, force: true });
+  });
+  const nowMs = Date.now();
+  const nowSec = Math.floor(nowMs / 1000);
+  writeSyntheticConversationDb(profile, 'conv-q1', { requestId: 'req-q1', inTok: 1200, outTok: 300, sec: nowSec - 300 });
+  writeSyntheticConversationDb(profile, 'conv-q2', { requestId: 'req-q2', inTok: 2400, outTok: 600, sec: nowSec - 900 });
+  const options = { includeCliUsage: false, includeT3Acp: false, includeOrcaAcp: false, includeExternalAcp: false, sqliteOnly: true, maxAgeMs: 0 };
+
+  const dash = usageDashboard(profile, { ...options, force: true });
+  const groups = [{
+    displayName: 'Gemini Models',
+    buckets: [{ bucketId: 'gemini_weekly', window: 'weekly', remainingFraction: 0.8, resetTimeMs: nowMs + 5 * 86400 * 1000 }]
+  }];
+  const rates = [{ model: 'Gemini 3.1 Pro (High)', input: 1.25, cacheRead: 0.3125, output: 10 }];
+
+  const qtArr = createQuotaTracker(trackerA);
+  const resArr = qtArr.observe(groups, dash.requests, rates, nowMs, '');
+
+  const qtStream = createQuotaTracker(trackerB);
+  const streamSource = {
+    hasExplicitEmails: minMs => hasExplicitQuotaEmail(profile, options, minMs),
+    forEach: (minMs, fn) => forEachQuotaRequest(profile, options, minMs, fn)
+  };
+  const resStream = qtStream.observe(groups, streamSource, rates, nowMs, '');
+
+  assert.deepEqual(resStream.estimates, resArr.estimates);
+  assert.equal(resStream.estimates.length, 1);
+  assert.equal(resStream.estimates[0].observedRequests, dash.requests.length);
+
+  // Verify role field persists through SQLite quota_events for Orchestrator pricing parity
+  const { openAnalyticsStore } = await import('../lib/analytics-store.mjs');
+  const cacheDir = join(profile, 'plugin_data', 'agy-powertools');
+  const orchTsMs = nowMs - 120_000;
+  const rwStore = openAnalyticsStore(cacheDir);
+  assert.ok(rwStore);
+  try {
+    const orchEvent = {
+      id: 'req-orch-exec',
+      conversationId: 'conv-orch',
+      source: 'app',
+      timestampMs: orchTsMs,
+      durationMs: 0,
+      model: 'Orchestrator (Neon)',
+      responseModel: '',
+      inputTokens: 1_000_000,
+      cacheReadTokens: 0,
+      outputTokens: 0,
+      accountEmail: '',
+      unattributedExternal: false,
+      role: 'execution'
+    };
+    assert.equal(rwStore.upsertFiles([{ name: 'conv-orch.db', stamp: '1|', source: 'app', events: [orchEvent] }], { version: '4', sqliteReady: true }), true);
+    const orchRates = [
+      { model: 'gemini-neon', input: 3, cache: 0.15, output: 15 },
+      { model: 'gemini-hydrogen', input: 1.5, cache: 0.075, output: 7.5 }
+    ];
+    const readEvents = [];
+    assert.equal(rwStore.forEachQuotaEvent(orchTsMs - 1000, ev => readEvents.push(ev)), true);
+    const streamedOrch = readEvents.find(ev => ev.id === 'req-orch-exec');
+    assert.equal(streamedOrch?.role, 'execution');
+
+    const orchGroups = [{
+      displayName: 'Gemini Models',
+      buckets: [{ bucketId: 'gemini_orch', window: 'weekly', remainingFraction: 0.5, resetTimeMs: nowMs + 5 * 86400 * 1000 }]
+    }];
+    const qtOrchArr = createQuotaTracker(join(trackerA, 'orch'));
+    const qtOrchStream = createQuotaTracker(join(trackerB, 'orch'));
+    const arrOrchRes = qtOrchArr.observe(orchGroups, [orchEvent], orchRates, nowMs, '');
+    const streamOrchRes = qtOrchStream.observe(orchGroups, {
+      hasExplicitEmails: () => false,
+      forEach: (_minMs, fn) => { fn(streamedOrch); }
+    }, orchRates, nowMs, '');
+    assert.deepEqual(streamOrchRes.estimates, arrOrchRes.estimates);
+    assert.equal(streamOrchRes.estimates[0].observedCostUsd, 1.5);
+  } finally {
+    rwStore.close();
+  }
+
+  // Verify full buckets (remainingFraction: 1) short-circuit hasExplicitEmails and forEach
+  let calledExplicit = false;
+  let calledForEach = false;
+  const fullGroups = [{
+    displayName: 'Gemini Models',
+    buckets: [{ bucketId: 'gemini_full', window: 'weekly', remainingFraction: 1, resetTimeMs: nowMs + 5 * 86400 * 1000 }]
+  }];
+  qtStream.observe(fullGroups, {
+    hasExplicitEmails: () => { calledExplicit = true; return false; },
+    forEach: () => { calledForEach = true; }
+  }, rates, nowMs, 'user@example.com');
+  assert.equal(calledExplicit, false);
+  assert.equal(calledForEach, false);
 });

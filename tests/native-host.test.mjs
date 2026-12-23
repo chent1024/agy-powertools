@@ -1975,10 +1975,11 @@ test('nativeSource omits eager calendar-vendor.js and calendar.ensureLoaded lazy
   assert.match(hostSrc, /request\.method === 'calendar\.ensureLoaded'/);
 });
 
-test('quota observe passes 10-day sinceMs window and dashboardResponses avoids retaining compact rows', () => {
+test('quota observe uses streaming quotaRequestSource and dashboardResponses avoids retaining compact rows', () => {
   const hostSrc = readFileSync(new URL('../lib/native-host.mjs', import.meta.url), 'utf8');
-  assert.match(hostSrc, /sinceMs:\s*observeNow\s*-\s*10\s*\*\s*86400\s*\*\s*1000/);
+  assert.match(hostSrc, /usageSync\.quotaRequestSource\(/);
   assert.doesNotMatch(hostSrc, /cached\.compactRequests\s*=/);
   assert.doesNotMatch(hostSrc, /cached\.compactErrors\s*=/);
   assert.match(hostSrc, /scheduleDashboardResponseIdleEvict\(\)/);
+  assert.match(hostSrc, /cachedBootBundle\s*=\s*null/);
 });

@@ -309,7 +309,7 @@ test('session TTFT counts buffered samples and excludes them from genuine percen
   ], [2000, 2000, 2800, 3000, 1]);
 });
 
-test('database parse cache keeps 128 entries and evicts the least recently used DB', t => {
+test('database parse cache keeps 16 entries and evicts the least recently used DB', t => {
   const appDataDir = mkdtempSync(join(tmpdir(), 'agy-db-lru-'));
   t.after(() => rmSync(appDataDir, { recursive: true, force: true }));
   const conversations = join(appDataDir, 'conversations');
@@ -324,15 +324,15 @@ test('database parse cache keeps 128 entries and evicts the least recently used 
   const first = readDatabase(appDataDir, '0');
   assert.ok(first);
   let second;
-  for (let i = 1; i < 128; i++) {
+  for (let i = 1; i < 16; i++) {
     copyFileSync(firstFile, join(conversations, `${i}.db`));
     const parsed = readDatabase(appDataDir, String(i));
     assert.ok(parsed);
     if (i === 1) second = parsed;
   }
   assert.equal(readDatabase(appDataDir, '0'), first);
-  copyFileSync(firstFile, join(conversations, '128.db'));
-  assert.ok(readDatabase(appDataDir, '128'));
+  copyFileSync(firstFile, join(conversations, '16.db'));
+  assert.ok(readDatabase(appDataDir, '16'));
   assert.equal(readDatabase(appDataDir, '0'), first);
   assert.notEqual(readDatabase(appDataDir, '1'), second);
   const modified = new Date(Date.now() + 10000);

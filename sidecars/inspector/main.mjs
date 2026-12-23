@@ -183,6 +183,7 @@ if (isDirectRun) {
     dataDir: paths.data,
     fxStore,
     home: paths.home,
+    sqliteOnly: process.env.AGY_POWERTOOLS_SQLITE_ONLY !== '0',
     onStatus: message => console.log(`[${new Date().toISOString()}] ${message}`),
     onCompatibilityError(info) {
       void compatRecovery.report(info).then(res => {
