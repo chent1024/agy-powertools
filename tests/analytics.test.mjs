@@ -1864,21 +1864,36 @@ test('compactStore compresses archived_events BLOBs, prunes old quota_events, an
     assert.equal(store.compactStore({ nowMs }), true);
     assert.equal(store.getMeta('compact_v1'), '1');
     assert.equal(store.getMeta('archive_compressed_v1'), '1');
+    assert.equal(store.getMeta('archive_grouped_v1'), '1');
 
-    // Verify archived_events payload was converted to compressed BLOB and old quota_events row was pruned
+    // Verify legacy archived_events was migrated into grouped compressed BLOB archived_conversations and old quota_events pruned
     const checkDb = new DatabaseSync(store.path, { readOnly: true });
     try {
       const qeIds = checkDb.prepare('SELECT id FROM quota_events').all().map(r => r.id);
       assert.deepEqual(qeIds, ['ev-new']);
-      const archRow = checkDb.prepare('SELECT typeof(payload) as t FROM archived_events WHERE id = ?').get('ev-arch');
-      assert.equal(archRow?.t, 'blob');
+      assert.equal(checkDb.prepare('SELECT COUNT(*) as c FROM archived_events').get().c, 0);
+      const acRow = checkDb.prepare('SELECT typeof(payload) as t, event_count, has_explicit_email FROM archived_conversations WHERE conversation_id = ?').get('arch');
+      assert.equal(acRow?.t, 'blob');
+      assert.equal(acRow?.event_count, 1);
+      assert.equal(acRow?.has_explicit_email, 1);
     } finally {
       checkDb.close();
     }
 
-    // Read archived event transparently
+    // Read archived event transparently & stream via forEachArchivedQuotaEvent
     const archived = store.readArchivedEvents(0);
     assert.deepEqual(archived.map(r => r.id), ['ev-arch']);
+    const streamedArch = [];
+    assert.equal(store.forEachArchivedQuotaEvent(0, null, ev => streamedArch.push(ev.id)), true);
+    assert.deepEqual(streamedArch, ['ev-arch']);
+    assert.equal(store.hasExplicitEmailSince(recentTs - 1000), true);
+
+    // appendArchivedEvents merges into existing conversation and enforces maxRecords cap
+    assert.equal(store.appendArchivedEvents([
+      makeEv('ev-arch-2', 'arch', recentTs + 1000),
+      makeEv('ev-arch-3', 'arch-other', recentTs + 2000)
+    ], { maxRecords: 2, cutoffMs: 0 }), true);
+    assert.deepEqual(store.readArchivedEvents(0).map(r => r.id), ['ev-arch-3', 'ev-arch-2']);
 
     // Querying within 14d uses fast quota_events index
     const recentOut = [];
@@ -1890,6 +1905,12 @@ test('compactStore compresses archived_events BLOBs, prunes old quota_events, an
     assert.equal(store.forEachQuotaEvent(oldTs - 1000, ev => fullOut.push(ev.id)), true);
     assert.deepEqual(fullOut.sort(), ['ev-new', 'ev-old']);
     assert.equal(store.hasExplicitEmailSince(oldTs - 1000), true);
+
+    // Confirm native-ui adaptive idle refresh throttle is present while preserving setInterval(periodicRefresh, 2000)
+    const uiSrc = readFileSync(new URL('../lib/native-ui.js', import.meta.url), 'utf8');
+    assert.match(uiSrc, /IDLE_REFRESH_ACTIVE_HOLD_MS/);
+    assert.match(uiSrc, /IDLE_REFRESH_INTERVAL_MS/);
+    assert.match(uiSrc, /setInterval\(periodicRefresh,\s*2000\)/);
   } finally {
     store.close();
   }
