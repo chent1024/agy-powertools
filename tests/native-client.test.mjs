@@ -3146,3 +3146,86 @@ test('collectActiveChildren, runningConversationIds, and activeChildStatusMap fi
 
   adapter.dispose();
 });
+
+test('Antigravity 2.42+/2.43.0 official i18n: readLiveAgentState and refreshSidebarList work without English aria-labels', async t => {
+  const { JSDOM } = await import('jsdom');
+  const { window } = new JSDOM(`
+    <div role="navigation" aria-label="边栏" class="h-full w-full flex flex-col pb-2 bg-sidebar">
+      <div data-testid="sidebar-navigation-items"><a href="/customizations">插件</a></div>
+    </div>
+    <div data-testid="conversation-view">
+      <div data-testid="agent-input-box">
+        <div role="textbox" aria-label="消息输入框"></div>
+      </div>
+    </div>
+  `);
+  t.after(() => window.close());
+  const { document } = window;
+  const navDiv = document.querySelector('[role="navigation"]');
+  const inputBox = document.querySelector('[data-testid="agent-input-box"]');
+
+  let sidebarState = { onlyShowFirstFewConvos: { p1: false } };
+  let dispatchCount = 0;
+  navDiv['__reactFiber$sb'] = {
+    memoizedState: {
+      memoizedState: sidebarState,
+      queue: {
+        dispatch(updater) {
+          dispatchCount++;
+          sidebarState = typeof updater === 'function' ? updater(sidebarState) : updater;
+          navDiv['__reactFiber$sb'].memoizedState.memoizedState = sidebarState;
+        }
+      }
+    }
+  };
+
+  const liveAgentState = {
+    conversationId: 'conv-zh-243',
+    status: 2,
+    turns: [{ startStepIndex: 0 }],
+    trajectorySlice: {
+      stepsSlice: { startIndex: 0 },
+      stepsInSlice: [
+        { status: 3, step: { case: 'userInput', value: { userResponse: 'hi' } } },
+        { status: 2, step: { case: 'runCommand', value: {} }, metadata: { toolCall: { name: 'run_command' } } }
+      ]
+    }
+  };
+  inputBox['__reactFiber$input'] = {
+    return: {
+      tag: 10,
+      memoizedProps: {
+        value: {
+          cascadeContext: {
+            state: {
+              agentStateProvider: { getState: () => liveAgentState }
+            }
+          }
+        }
+      },
+      return: null
+    }
+  };
+
+  const nativeFlat = args => args.groups;
+  const context = vm.createContext({
+    document,
+    location: { pathname: '/c/conv-zh-243' },
+    __agyNativeBindings: { names: { resolve: 'sjc', segment: 'Yyc', menu: 'lHc', sidebarItems: 's0d' } },
+    s0d: nativeFlat
+  });
+  vm.runInContext(readFileSync(new URL('../lib/native-client.js', import.meta.url), 'utf8'), context);
+  const adapter = context.__agyNativeAdapter;
+
+  // 1. executionState finds live state via [data-testid="agent-input-box"] even when aria-label is localized ("消息输入框")
+  const exec = adapter.executionState('conv-zh-243');
+  assert.equal(exec?.conversationId, 'conv-zh-243');
+  assert.equal(exec?.status, 2);
+
+  // 2. refreshSidebarList finds <div role="navigation" class="... bg-sidebar"> via sidebar-navigation-items closest()
+  adapter.setEnabled(true);
+  adapter.setSidebarProjectLimit(3);
+  assert.equal(dispatchCount, 1);
+
+  adapter.dispose();
+});

@@ -541,6 +541,26 @@ test('guards prevent leaking into sibling turns, [data-markdown-root] code-block
   soloEnv.dispose();
 });
 
+test('Turkish WORKED_RE ("12s boyunca çalıştı") matches in-place worked-for collapsible label', async () => {
+  const turn = createEl('div', { 'data-turn-content': '' });
+  const response = createEl('div', { 'data-testid': 'agent-response' });
+  const workedBtn = createEl('button', { 'data-testid': 'worked-for-collapsible' });
+  const mainSpan = createEl('span', {}, '12s boyunca çalıştı');
+  workedBtn.append(mainSpan);
+  response.append(workedBtn);
+  turn.append(response);
+
+  const env = await mountConversation({
+    bodyChildren: [turn],
+    turns: [makeTurn(1, 1, 5)],
+    fiberFor: el => el === response ? responseFiber(1) : null,
+    language: 'zh-CN'
+  });
+
+  assert.equal(mainSpan.textContent, '用时 12秒');
+  env.dispose();
+});
+
 test('Vietnamese WORKED_RE ("Đã xử lý") and UPDATES_RE ("cập nhật") match in-place worked-for collapsible label', async () => {
   const turn = createEl('div', { 'data-turn-content': '' });
   const response = createEl('div', { 'data-testid': 'agent-response' });

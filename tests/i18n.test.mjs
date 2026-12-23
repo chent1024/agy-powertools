@@ -4765,3 +4765,76 @@ test('refined English UI copy, singular/plural templates, and explicit labels st
     }
   }
 });
+
+test('MutationObserver coalesces rapid bursts via requestAnimationFrame, skips streaming markdown text, and cancels on dispose', () => {
+  const source = readFileSync('lib/native-i18n.js', 'utf8');
+  let observerCb = null;
+  const rafQueue = new Map();
+  let nextRaf = 1;
+  let cancelledRaf = [];
+  const doc = {
+    nodeType: 9,
+    body: { nodeType: 1, childNodes: [], closest: () => null },
+    createTreeWalker: () => ({ nextNode: () => null }),
+    querySelectorAll: () => []
+  };
+  const ctx = vm.createContext({
+    document: doc,
+    NodeFilter: { SHOW_TEXT: 4 },
+    __agyInitialSettings: { language: 'zh-CN' },
+    __agyToZhTw: toZhTw,
+    requestAnimationFrame: fn => {
+      const id = nextRaf++;
+      rafQueue.set(id, fn);
+      return id;
+    },
+    cancelAnimationFrame: id => {
+      cancelledRaf.push(id);
+      rafQueue.delete(id);
+    },
+    MutationObserver: class {
+      constructor(cb) { observerCb = cb; }
+      observe() {}
+      disconnect() {}
+    }
+  });
+  vm.runInContext(source, ctx);
+
+  // Streaming markdown characterData must be fast-skipped without touching nodeValue
+  const markdownNode = {
+    nodeType: 3,
+    nodeValue: 'Settings',
+    parentElement: {
+      nodeType: 1,
+      closest: sel => (sel.includes('[data-markdown-root]') ? {} : null)
+    }
+  };
+  // UI text outside markdown should be translated once the single coalesced rAF flushes
+  const uiNode = {
+    nodeType: 3,
+    nodeValue: 'Settings',
+    parentElement: {
+      nodeType: 1,
+      closest: () => null
+    }
+  };
+
+  observerCb([{ type: 'characterData', target: markdownNode }]);
+  observerCb([{ type: 'characterData', target: uiNode }]);
+  assert.equal(rafQueue.size, 1, 'rapid bursts should schedule a single rAF');
+  assert.equal(uiNode.nodeValue, 'Settings', 'translation should wait for rAF flush');
+
+  const [[rafId, flush]] = [...rafQueue.entries()];
+  rafQueue.delete(rafId);
+  flush();
+  assert.equal(markdownNode.nodeValue, 'Settings', 'streaming markdown node must not be mutated');
+  assert.equal(uiNode.nodeValue, '设置', 'non-streaming UI node should translate on flush');
+
+  // Pending rAF must be cancelled on dispose
+  observerCb([{ type: 'characterData', target: uiNode }]);
+  assert.equal(rafQueue.size, 1);
+  const pendingId = [...rafQueue.keys()][0];
+  ctx.__agyLocalization.dispose();
+  assert.deepEqual(cancelledRaf, [pendingId]);
+  assert.equal(rafQueue.size, 0);
+});

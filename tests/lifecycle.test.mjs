@@ -2334,3 +2334,32 @@ test('PR #695 audit: inspectPendingInstallRecovery validates marker structure an
   assert.equal(pending.needsRollback, true);
   assert.equal(pending.reason, null);
 });
+
+test('installPlugin rotates UUID backups keeping 3 newest and preserves non-UUID backup folders', async () => {
+  const s = sandbox();
+  try {
+    const manualDir = join(s.paths.data, 'backups', 'rollback-from-2.19.19-20261206');
+    mkdirSync(join(manualDir, 'plugin'), { recursive: true });
+    atomicJson(join(manualDir, 'plugin', 'plugin.json'), { name: 'agy-powertools' });
+
+    const seen = [];
+    for (let i = 0; i < 6; i++) {
+      const res = await installPlugin({ bundle: older, home: s.home, stop, retainBackup: true });
+      if (res.backup) {
+        const id = res.backup.split(/[\\/]/).at(-2);
+        seen.push(id);
+        const ts = (Date.now() + i * 5000) / 1000;
+        utimesSync(join(s.paths.data, 'backups', id), ts, ts);
+      }
+      await new Promise(r => setTimeout(r, 15));
+    }
+    assert.equal(seen.length, 5);
+    const remaining = readdirSync(join(s.paths.data, 'backups')).sort();
+    assert.ok(remaining.includes('rollback-from-2.19.19-20261206'), 'manual non-UUID backup must be preserved');
+    const uuidRemaining = remaining.filter(name => name !== 'rollback-from-2.19.19-20261206');
+    assert.equal(uuidRemaining.length, 3);
+    assert.deepEqual(uuidRemaining.sort(), seen.slice(-3).sort());
+  } finally {
+    s.clean();
+  }
+});

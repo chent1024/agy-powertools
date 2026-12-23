@@ -10,7 +10,7 @@ import vm from 'node:vm';
 import { parseChecklist } from '../lib/progress.mjs';
 import { createPricingStore, estimateCost, parseOfficialPricing, parsePartnerPricing, resolveRate } from '../lib/pricing.mjs';
 import { createQuotaTracker } from '../lib/quota.mjs';
-import { flushPendingAnalyticsWrites, requestEvents, resolveUsageDataDirs, usageDashboard } from '../lib/analytics.mjs';
+import { evictAnalyticsIdleCaches, flushPendingAnalyticsWrites, requestEvents, resolveUsageDataDirs, usageDashboard } from '../lib/analytics.mjs';
 import { classifyCheckpoint, readDatabase } from '../lib/database.mjs';
 import { annotateCacheAnomalies, robustPeakTps, summarizeRequests } from '../lib/dashboard.mjs';
 import { conversationStateFilesStamp, startNativeIntegration } from '../lib/native-host.mjs';
@@ -1597,4 +1597,81 @@ test('Issue #617: idle polling across multiple 5-minute intervals and unchanged 
   await flushPendingAnalyticsWrites({ timeoutMs: 0 });
   assert.equal(statSync(archivePath).mtimeMs, updatedArchiveMtime);
   assert.equal(statSync(dbCachePath).mtimeMs, updatedDbCacheMtime);
+});
+
+test('saveDbEventsCache deduplicates unchanged forced writes via SHA-256 hash without pinning raw JSON', async t => {
+  const profile = mkdtempSync(join(tmpdir(), 'agy-db-hash-dedup-'));
+  t.after(async () => {
+    await flushPendingAnalyticsWrites({ timeoutMs: 0 });
+    rmSync(profile, { recursive: true, force: true });
+  });
+  const sec = Math.floor(Date.now() / 1000) - 600;
+  const dbPath = writeSyntheticConversationDb(profile, 'hash-dedup', { requestId: 'req-hash-1', inTok: 100, sec });
+  const cachePath = join(profile, 'plugin_data', 'agy-powertools', 'db-events-cache.json');
+  const options = { includeCliUsage: false, includeT3Acp: false, includeOrcaAcp: false, includeExternalAcp: false, maxAgeMs: 0 };
+
+  usageDashboard(profile, { ...options, force: true });
+  await flushPendingAnalyticsWrites({ timeoutMs: 0 });
+  assert.equal(existsSync(cachePath), true);
+  const firstStat = statSync(cachePath);
+
+  await new Promise(r => setTimeout(r, 30));
+  usageDashboard(profile, { ...options, force: true });
+  await flushPendingAnalyticsWrites({ timeoutMs: 0 });
+  const secondStat = statSync(cachePath);
+  assert.equal(secondStat.mtimeMs, firstStat.mtimeMs);
+  assert.equal(secondStat.ino, firstStat.ino);
+
+  writeSyntheticConversationDb(profile, 'hash-dedup', { requestId: 'req-hash-2', inTok: 200, sec: sec + 10 });
+  utimesSync(dbPath, sec + 10, sec + 10);
+  await new Promise(r => setTimeout(r, 30));
+  usageDashboard(profile, { ...options, force: true });
+  await flushPendingAnalyticsWrites({ timeoutMs: 0 });
+  const thirdStat = statSync(cachePath);
+  assert.notEqual(thirdStat.mtimeMs, firstStat.mtimeMs);
+  assert.equal(JSON.parse(readFileSync(cachePath, 'utf8')).files['hash-dedup.db'].events[0].id, 'req-hash-2');
+});
+
+test('SQLite cold index hydrates after eviction and invalidates when db-events-cache.json changes externally', async t => {
+  const profile = mkdtempSync(join(tmpdir(), 'agy-sqlite-cold-'));
+  t.after(async () => {
+    await flushPendingAnalyticsWrites({ timeoutMs: 0 });
+    rmSync(profile, { recursive: true, force: true });
+  });
+  const nowSec = Math.floor(Date.now() / 1000);
+  const oldSec = nowSec - 30 * 86400;
+  const recentSec = nowSec - 3600;
+  writeSyntheticConversationDb(profile, 'conv-old', { requestId: 'req-old-30d', inTok: 111, sec: oldSec });
+  writeSyntheticConversationDb(profile, 'conv-new', { requestId: 'req-new-1h', inTok: 222, sec: recentSec });
+  const cacheDir = join(profile, 'plugin_data', 'agy-powertools');
+  const sqlitePath = join(cacheDir, 'db-events-index.sqlite');
+  const jsonPath = join(cacheDir, 'db-events-cache.json');
+  const archivePath = join(cacheDir, 'usage-history-cache.json');
+  const options = { includeCliUsage: false, includeT3Acp: false, includeOrcaAcp: false, includeExternalAcp: false, maxAgeMs: 0 };
+
+  const full = usageDashboard(profile, { ...options, force: true });
+  await flushPendingAnalyticsWrites({ timeoutMs: 0 });
+  assert.equal(existsSync(sqlitePath), true);
+  assert.equal(full.requests.length, 2);
+
+  // Evict in-memory caches and verify cold window query skips old conversation without corrupting archive
+  evictAnalyticsIdleCaches();
+  const windowed = usageDashboard(profile, { ...options, sinceMs: (nowSec - 10 * 86400) * 1000 });
+  assert.deepEqual(windowed.requests.map(r => r.id), ['req-new-1h']);
+  const fullAfterWindow = usageDashboard(profile, { ...options });
+  assert.deepEqual(fullAfterWindow.requests.map(r => r.id).sort(), ['req-new-1h', 'req-old-30d']);
+  assert.equal(existsSync(archivePath), true);
+
+  // Externally edit db-events-cache.json and verify jsonStamp mismatch re-hydrates SQLite cleanly
+  const raw = JSON.parse(readFileSync(jsonPath, 'utf8'));
+  raw.files['conv-new.db'].events[0].inputTokens = 777;
+  writeFileSync(jsonPath, JSON.stringify(raw));
+  const bumpedMtime = Date.now() / 1000 + 2;
+  utimesSync(jsonPath, bumpedMtime, bumpedMtime);
+
+  // Switch cache key to simulate a fresh process cold start
+  usageDashboard(join(profile, 'unused-reset'), { ...options });
+  const reloaded = usageDashboard(profile, { ...options });
+  const newReq = reloaded.requests.find(r => r.id === 'req-new-1h');
+  assert.equal(newReq?.inputTokens, 777);
 });

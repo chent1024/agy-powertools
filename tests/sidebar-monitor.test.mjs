@@ -4475,3 +4475,48 @@ test('sidebar-monitor integration with real native-client suppresses zombie suba
 
   realAdapter.dispose();
 });
+
+test('Antigravity 2.42+/2.43.0 official i18n: syncNativeGroupMetrics resolves localized <div role="navigation" class="... bg-sidebar"> root', t => {
+  const { window } = new JSDOM(`
+    <div role="navigation" aria-label="边栏" class="h-full w-full flex flex-col pb-2 bg-sidebar">
+      <div data-testid="sidebar-navigation-items">
+        <a id="nav-link" href="/customizations" style="padding-inline-start:10px">插件</a>
+      </div>
+      <button id="heading" aria-expanded="true" style="padding-inline-start:12px;font-size:12px;font-weight:500;line-height:16px;color:rgb(161, 161, 170)">
+        <span class="text-muted-foreground">项目</span>
+      </button>
+    </div>
+  `);
+  const { document } = window;
+  document.documentElement.classList.add('dark');
+  const context = vm.createContext({ console, setTimeout, clearTimeout, window });
+  vm.runInContext(monitorSrc, context);
+  const monitor = context.__agySidebarMonitor({
+    document,
+    window,
+    options: () => ({
+      enabled: true,
+      sidebarRunningGroup: true,
+      sidebarRunningGroupCompact: false,
+      language: 'zh-CN',
+      customCssEnabled: false,
+      customCssTheme: 'default',
+      customFontWeight: 0
+    }),
+    adapter: {
+      runningConversations: () => [{ id: 'c-1', title: 'Alpha', status: 'running' }],
+      unreadConversations: () => []
+    },
+    currentId: () => 'other'
+  });
+  t.after(() => {
+    monitor.dispose();
+    window.close();
+  });
+
+  monitor.sync();
+  const metric = name => document.documentElement.style.getPropertyValue(`--pt-run-${name}`);
+  assert.equal(metric('head-size'), '12px');
+  assert.equal(metric('head-weight'), '500');
+  assert.equal(metric('head-color'), 'rgb(161, 161, 170)');
+});

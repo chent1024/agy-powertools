@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { runInNewContext } from 'node:vm';
 import { createNativeDeclarationCache } from '../lib/native-cache.mjs';
-import { CDP_REPLY_CHUNK_CHARS, NATIVE_BUNDLE_CHUNK_CHARS, STATE_RECENT_SPEED_LIMIT, compactStateForRenderer, connectCdp, detectLeakedEnvProxyConfig, fetchBundleFromPage, pricedSession, sanitizePollError, sendHostReply, startNativeIntegration } from '../lib/native-host.mjs';
+import { CDP_REPLY_CHUNK_CHARS, NATIVE_BUNDLE_CHUNK_CHARS, STATE_RECENT_SPEED_LIMIT, compactStateForRenderer, connectCdp, detectLeakedEnvProxyConfig, fetchBundleFromPage, nativeSource, pricedSession, sanitizePollError, sendHostReply, startNativeIntegration } from '../lib/native-host.mjs';
 
 import { DEFAULT_SETTINGS, exportSettingsPayload } from '../lib/settings.mjs';
 
@@ -1957,4 +1957,28 @@ test('Issue #649: leaked NODE_OPTIONS=--use-env-proxy / NODE_USE_ENV_PROXY=1 emi
   const health = await host.health();
   assert.equal(health.debugPortReached, true, 'direct loopback fallback must reach /json/list when leaked env proxy breaks fetch');
   assert.equal(health.lastPollError, null);
+});
+
+test('nativeSource omits eager calendar-vendor.js and calendar.ensureLoaded lazy-loads it into the page', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-calendar-lazy-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const source = nativeSource(origin, [], { dataDir: dir, settingsObj: { ...DEFAULT_SETTINGS, enabled: true } });
+  assert.equal(source.includes('globalThis.__agyLoadCalendar=()=>{'), false, 'eager bundle must not include calendar-vendor.js');
+  assert.equal(source.includes('DateRangeCalendar:()=>'), false, 'eager bundle must not include calendar-vendor.js module');
+  assert.equal(source.includes('ensureCalendarLoaded'), true, 'native-ui must pass ensureCalendarLoaded to panels');
+
+  const panelSrc = readFileSync(new URL('../lib/native-panels.js', import.meta.url), 'utf8');
+  assert.match(panelSrc, /env\.ensureCalendarLoaded\(\)/);
+  assert.match(panelSrc, /open&&calendarReady\?globalThis\.__agyLoadCalendar/);
+
+  const hostSrc = readFileSync(new URL('../lib/native-host.mjs', import.meta.url), 'utf8');
+  assert.match(hostSrc, /request\.method === 'calendar\.ensureLoaded'/);
+});
+
+test('quota observe passes 10-day sinceMs window and dashboardResponses avoids retaining compact rows', () => {
+  const hostSrc = readFileSync(new URL('../lib/native-host.mjs', import.meta.url), 'utf8');
+  assert.match(hostSrc, /sinceMs:\s*observeNow\s*-\s*10\s*\*\s*86400\s*\*\s*1000/);
+  assert.doesNotMatch(hostSrc, /cached\.compactRequests\s*=/);
+  assert.doesNotMatch(hostSrc, /cached\.compactErrors\s*=/);
+  assert.match(hostSrc, /scheduleDashboardResponseIdleEvict\(\)/);
 });

@@ -988,6 +988,55 @@ test('native-bindings resolves 2.41.0 localized sidebarItems via type:"show-more
   assert.equal(resolvedNone.bindings.sidebarItems, undefined);
 });
 
+test('native-bindings resolves 2.43.0 UP SettingRow uniquely when text-input wrapper row also exists', () => {
+  const bindingsSource = readFileSync(new URL('../lib/native-bindings.js', import.meta.url), 'utf8');
+  const buildCtx = extraGlobals => {
+    const Sy = () => null; Sy.displayName = 'CompactTooltipBaseUi';
+    const ctx = vm.createContext({
+      React: {},
+      createFileRoute: () => opts => opts,
+      HC: () => ({ defaultOpen: 1, matchTriggerWidth: 1, disableMobileSheet: 1 }),
+      IC: () => ({ startDragTracking: 1, tag: 'popover-trigger-element', asChild: 1 }),
+      JC: () => ({ scrollContainerClassName: 1, arrowNavigable: 1, matchTriggerWidth: 1 }),
+      KC: () => ({ asChild: 1, isMobile: 1, setIsOpen: 1 }),
+      GC: () => ({ tooltipPlace: 1, secondaryAction: 1, tag: 'main-row-trigger' }),
+      Uy: () => ({ paddingClassName: 1, computedAriaLabel: 1, asChild: 1 }),
+      XP: () => ({ onCheckedChange: 1, desc: 'aria-describedby', role:"switch" }),
+      TP: () => 'agy-card bg-transparent rounded-xl border border-border overflow-hidden divide-y divide-border',
+      VP: () => ({ headerRight: 1, defaultCollapsed: 1, forceExpanded: 1 }),
+      dq: ({name: a}) => ({ cls: 'google-symbols', kind: 'Icon', a }),
+      k0: ({trigger: a}) => ({ triggerVisible: a, onCollapseComplete: 1, defaultExpanded: 1 }),
+      Sy,
+      kT: () => ({ ownsHighlight: 1, onHighlightExit: 1, onSearchQueryChange: 1 }),
+      lT: () => ({ asChild: 1, openOnHover: 1, closeDelay: 1, attr: "data-no-drag" }),
+      mT: () => ({ collisionBoundary: 1, pad: 1, alignOffset: 1, keepMounted: 1 }),
+      nT: () => ({ highlighted: 1, selected: 1, action: 1, description: 1, managedHighlight: 1 }),
+      HU: s => s.sourceTrajectoryStepInfo?.stepIndex,
+      Kc: x => x,
+      segmentFn: () => ({ getStepRendererConfig: 1, hasBeenCollapsed: 1, leadingSteps: 1 }),
+      menuFn: function m(a,{onRenameClick:b}) { return { b, onRestoreClick: 1, onCreateGroup: 1 }; },
+      Proto: { CascadeConfigSchema: {} },
+      Wb: x => { const o = Object.create(null); o.$typeName=x.members+'oneof'; return o; },
+      IJ: s => { const x = {}; x._dirtyElements=1; x._dirtyLeaves=1; x._parsed=!0; return JSON.parse(s); },
+      LN: s => JSON.stringify({ version:1, singleParagraph: s, type:"root" }),
+      ...extraGlobals
+    });
+    vm.runInContext(`resolveFn = function(checkpointConfig=void 0){ const x=Kc(Proto.CascadeConfigSchema, checkpointConfig); return { lookupCustomModelInfo: x, customModelInfoOverride: 1 }; };`, ctx);
+    vm.runInContext(bindingsSource, ctx);
+    return ctx.__agyResolveNativeBindings([]);
+  };
+
+  const xW = ({label:a,description:b,leftElement:c,rightElement:d,extraContent:f,badge:g,badgeTestId:h="settings-row-badge",alignItems:k="center",unpadded:l=!1,labelId:m,descriptionId:n,disabled:p=!1}) => [a,b,c,d,f,g,h,k,l,m,n,p];
+  const QJc = ({label:a,description:b,placeholder:c,type:d="string",value:f,onChange:g,disabled:h,multiline:u,rows:v=4,footer:x}) => xW({label:a,description:b,rightElement:{c,d,f,g,h,u,v},extraContent:x,descriptionId:'d'});
+  const resolved = buildCtx({ xW, QJc });
+  assert.equal(resolved.names.UP, 'xW');
+  assert.equal(resolved.bindings.UP, xW);
+
+  // Genuine ambiguity between two top-level rightElement rows still triggers compatibility guard
+  const dupUp = ({label:a,rightElement:b,extraContent:c,descriptionId:d}) => [a,b,c,d];
+  assert.throws(() => buildCtx({ xW, dupUp }), /Antigravity compatibility: UP \(/);
+});
+
 test('overview mounts both progress and overviewQuota in stable order without insertBefore ping-pong', async () => {
   const p = page(true);
   p.context.location.pathname = '/c/conv-ov';
@@ -2503,6 +2552,94 @@ test('response toolbar Copy button overrides clipboard with only the final respo
   assert.equal(Object.prototype.hasOwnProperty.call(clipboard, 'writeText'), false);
 });
 
+test('Antigravity 2.42+/2.43.0 official i18n: sidebar contextmenu uses conversation-kebab and toolbar Copy intercepts localized buttons', async () => {
+  const source = readFileSync(new URL('../lib/native-ui.js', import.meta.url), 'utf8');
+  const listeners = new Map();
+  const copiedValues = [];
+  const clipboard = {
+    writeText: async text => { copiedValues.push(text); }
+  };
+  const doc = {
+    readyState: 'complete',
+    head: { append() {}, appendChild() {} },
+    body: { append() {}, appendChild() {}, firstElementChild: null },
+    documentElement: { toggleAttribute() {}, removeAttribute() {}, setAttribute() {}, style: { setProperty() {}, removeProperty() {} } },
+    createElement: () => ({ dataset: {}, style: {}, setAttribute() {}, remove() {} }),
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    addEventListener: (type, fn) => {
+      if (!listeners.has(type)) listeners.set(type, []);
+      listeners.get(type).push(fn);
+    },
+    removeEventListener() {}
+  };
+  const ctx = vm.createContext({
+    document: doc,
+    window: { addEventListener() {}, removeEventListener() {} },
+    navigator: { clipboard },
+    chrome: { i18n: { getMessage: id => (id === '3588112138426458264' ? 'コピー' : '') } },
+    location: { pathname: '/c/conv-copy-i18n' },
+    AbortController,
+    React: { createElement: () => null },
+    ReactDOM: { createRoot: () => ({ render() {}, unmount() {} }) },
+    HC: () => null,
+    __agyNativeAdapter: {
+      wrap: el => el,
+      finalResponseText: () => ({ finalText: 'Localized clean answer.', hasIntermediate: true }),
+      executionState: () => null,
+      capabilities: () => ({}),
+      setEnabled() {}, setStageUpdates() {}, setEfficientIO() {}, setContextLimit() {}, setSidebarProjectLimit() {},
+      dispose() {}
+    },
+    __agyInitialSettings: { enabled: true, stageUpdates: true },
+    MutationObserver: class { observe() {} disconnect() {} },
+    setInterval: () => 1, clearInterval() {}, setTimeout: () => 1, clearTimeout() {}
+  });
+  vm.runInContext(source, ctx);
+
+  // 1. Right-click on localized sidebar row triggers [data-testid="conversation-kebab"] even when aria-label is "更多选项"
+  let kebabClicks = 0;
+  let prevented = false;
+  const kebabBtn = {
+    getAttribute: attr => (attr === 'aria-label' ? '更多选项' : attr === 'aria-expanded' ? 'false' : null),
+    click: () => { kebabClicks++; }
+  };
+  const sidebarRow = {
+    querySelector: sel => {
+      if (sel.includes('a[href^="/c/"]')) return { getAttribute: () => '/c/conv-copy-i18n' };
+      if (sel.includes('conversation-kebab')) return kebabBtn;
+      return null;
+    }
+  };
+  const rowTarget = { closest: sel => (sel.includes('.agy-sidebar-row') ? sidebarRow : null) };
+  for (const fn of listeners.get('contextmenu') || []) {
+    fn({ target: rowTarget, preventDefault() { prevented = true; }, stopPropagation() {} });
+  }
+  assert.equal(kebabClicks, 1);
+  assert.equal(prevented, true);
+
+  // 2. Clicking localized Japanese toolbar Copy button (aria-label="コピー") still intercepts final answer
+  const jaCopyBtn = {
+    textContent: '',
+    getAttribute: attr => (attr === 'aria-label' ? 'コピー' : null),
+    closest: sel => (sel === '[data-testid="cascade-system-message-toolbar"] button' ? jaCopyBtn : null)
+  };
+  for (const fn of listeners.get('click') || []) fn({ target: jaCopyBtn });
+  await clipboard.writeText('Intermediate...\nLocalized clean answer.');
+  assert.deepEqual(copiedValues, ['Localized clean answer.']);
+
+  // 3. Clicking toolbar Copy button with content_copy icon text also intercepts in any locale without chrome.i18n
+  const iconCopyBtn = {
+    textContent: 'content_copy',
+    getAttribute: attr => (attr === 'aria-label' ? 'Sao chép' : null),
+    closest: sel => (sel === '[data-testid="cascade-system-message-toolbar"] button' ? iconCopyBtn : null)
+  };
+  for (const fn of listeners.get('click') || []) fn({ target: iconCopyBtn });
+  await clipboard.writeText('Intermediate...\nLocalized clean answer.');
+  assert.deepEqual(copiedValues, ['Localized clean answer.', 'Localized clean answer.']);
+
+  ctx.__agyPowertools.dispose();
+});
 
 test('auto-switch waits for background running tabs and interactive banner supports target override, pause/resume, and immediate switch', async () => {
   let runningIds = ['bg-conv-1'];
