@@ -1983,3 +1983,98 @@ test('quota observe uses streaming quotaRequestSource and dashboardResponses avo
   assert.match(hostSrc, /scheduleDashboardResponseIdleEvict\(\)/);
   assert.match(hostSrc, /cachedBootBundle\s*=\s*null/);
 });
+
+test('nativeSource omits eager native-panels.js and panels.ensureLoaded lazy-loads it even when disabled', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-panels-lazy-'));
+  const portFile = join(dir, 'port');
+  const fetchBefore = globalThis.fetch;
+  let stop;
+  let receiveEvent;
+  let lastReply = null;
+  let evaluatedPanels = false;
+  t.after(async () => {
+    await stop?.();
+    globalThis.fetch = fetchBefore;
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  const source = nativeSource(origin, [], { dataDir: dir, settingsObj: { ...DEFAULT_SETTINGS, enabled: true } });
+  assert.equal(source.includes('globalThis.__agyPanels = function createPanels'), false, 'eager bundle must omit native-panels.js');
+  assert.equal(source.includes('ensurePanelsLoaded'), true, 'native-ui must include ensurePanelsLoaded');
+
+  // Verify native-panels.js resolves all 16 native component aliases from env.bindings
+  // when evaluated outside nativeSource's closure (zero global alias variables).
+  const panelsSrc = readFileSync(new URL('../lib/native-panels.js', import.meta.url), 'utf8');
+  const stubComp = name => () => ({ type: name });
+  const stubBindings = Object.fromEntries(
+    ['HC', 'IC', 'JC', 'Uy', 'XP', 'UP', 'TP', 'VP', 'dq', 'k0', 'Sy', 'kT', 'lT', 'mT', 'nT', 'Wz'].map(k => [k, stubComp(k)])
+  );
+  const isolatedCtx = {
+    React: { createElement: (t, p, ...c) => ({ t, p, c }), useState: v => [v, () => {}], useEffect: () => {}, useMemo: f => f(), useRef: v => ({ current: v }), useCallback: f => f, useId: () => 'id', Fragment: Symbol('F') },
+    document: { head: { append() {}, appendChild() {} }, createElement: () => ({ dataset: {}, setAttribute() {}, remove() {}, textContent: '' }), body: {} },
+    location: { pathname: '/' },
+    window: { addEventListener() {}, removeEventListener() {} },
+    globalThis: null
+  };
+  isolatedCtx.globalThis = isolatedCtx;
+  runInNewContext(panelsSrc, isolatedCtx);
+  const createdPanels = isolatedCtx.__agyPanels({
+    bindings: stubBindings,
+    t: s => s,
+    options: () => ({ language: 'zh-CN' }),
+    accounts: () => null,
+    dashboard: () => null,
+    adapter: {}
+  });
+  assert.equal(typeof createdPanels?.Sidebar, 'function');
+  assert.equal(typeof createdPanels?.Page, 'function');
+  // Actually invoke Sidebar to confirm dq alias resolves without ReferenceError
+  const sidebarTree = createdPanels.Sidebar({});
+  assert.ok(sidebarTree);
+
+  const hostSrc = readFileSync(new URL('../lib/native-host.mjs', import.meta.url), 'utf8');
+  assert.match(hostSrc, /panelsDigest/);
+  assert.match(hostSrc, /request\.method === 'panels\.ensureLoaded'/);
+  assert.match(hostSrc, /request\.method === 'mods\.list'/);
+  assert.match(hostSrc, /import\('\.\/codex-bridge\.mjs'\)/);
+  assert.match(hostSrc, /import\('\.\/webdav-sync\.mjs'\)/);
+  assert.match(hostSrc, /import\('\.\/proxy-detect\.mjs'\)/);
+  assert.match(hostSrc, /import\('\.\/office-preview\.mjs'\)/);
+  assert.match(hostSrc, /import\('\.\/wsl\.mjs'\)/);
+  assert.match(hostSrc, /import\('\.\/companion-mods\.mjs'\)/);
+
+  writeFileSync(portFile, '12399\n');
+  writeFileSync(join(dir, 'settings.json'), JSON.stringify({ ...DEFAULT_SETTINGS, enabled: false }));
+  globalThis.fetch = async () => ({ json: async () => [{ id: 'w1', type: 'page', title: 'Antigravity', url: origin + '/c/a', webSocketDebuggerUrl: 'ws://127.0.0.1:12399/devtools/page/a' }] });
+  stop = startNativeIntegration({
+    portFile,
+    dataDir: dir,
+    platform: 'darwin',
+    home: dir,
+    parseSessionData: () => ({}),
+    onStatus: () => {},
+    discover: async () => [],
+    connect: async () => ({
+      socket: { addEventListener() {}, close() {} },
+      onEvent(cb) { receiveEvent = cb; },
+      async send(method, params) {
+        if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: 'frame' } } };
+        if (method === 'Page.addScriptToEvaluateOnNewDocument') return { identifier: 'script' };
+        if (method === 'Runtime.evaluate' && params?.expression?.includes('globalThis.__agyPanels = function createPanels')) {
+          evaluatedPanels = true;
+          return { result: { value: true } };
+        }
+        if (method === 'Runtime.evaluate' && params?.expression?.includes('navigator.userAgent')) return { result: { value: { isHub: true } } };
+        if (params?.expression?.startsWith('globalThis.__agyPowertoolsReceive?.(')) {
+          runInNewContext(params.expression, { __agyPowertoolsReceive: (_id, data) => { lastReply = JSON.parse(JSON.stringify(data)); } });
+        }
+        return { result: { value: false } };
+      }
+    })
+  });
+  await stop.ready;
+  await receiveEvent({ method: 'Runtime.executionContextCreated', params: { context: { id: 1, origin, auxData: { isDefault: true, frameId: 'frame' } } } });
+  await receiveEvent({ method: 'Runtime.bindingCalled', params: { name: '__agyPowertoolsHost', executionContextId: 1, payload: JSON.stringify({ id: 7, method: 'panels.ensureLoaded' }) } });
+  assert.equal(lastReply?.ok, true, 'panels.ensureLoaded must succeed even when disabled');
+  assert.equal(evaluatedPanels, true);
+});

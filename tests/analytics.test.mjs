@@ -1817,3 +1817,150 @@ test('forEachQuotaRequest and streaming quota.observe match array-based quota.ob
   assert.equal(calledExplicit, false);
   assert.equal(calledForEach, false);
 });
+
+test('compactStore compresses archived_events BLOBs, prunes old quota_events, and falls back to files for older windows', async t => {
+  const { DatabaseSync } = await import('node:sqlite');
+  const { openAnalyticsStore, QUOTA_EVENTS_RETENTION_MS } = await import('../lib/analytics-store.mjs');
+  const cacheDir = mkdtempSync(join(tmpdir(), 'agy-compact-store-'));
+  t.after(() => rmSync(cacheDir, { recursive: true, force: true }));
+
+  const nowMs = Date.now();
+  const oldTs = nowMs - QUOTA_EVENTS_RETENTION_MS - 5 * 86400_000;
+  const recentTs = nowMs - 2 * 86400_000;
+  const makeEv = (id, convId, ts, email = '') => ({
+    id,
+    conversationId: convId,
+    source: 'app',
+    timestampMs: ts,
+    durationMs: 0,
+    model: 'Gemini 4 Carbon (High)',
+    responseModel: '',
+    inputTokens: 1000,
+    cacheReadTokens: 0,
+    outputTokens: 200,
+    accountEmail: email,
+    unattributedExternal: false,
+    role: ''
+  });
+
+  const store = openAnalyticsStore(cacheDir);
+  assert.ok(store);
+  try {
+    assert.equal(store.replaceAll([
+      { name: 'old.db', stamp: '1|', source: 'app', events: [makeEv('ev-old', 'old', oldTs, 'old@example.com')] },
+      { name: 'new.db', stamp: '1|', source: 'app', events: [makeEv('ev-new', 'new', recentTs)] }
+    ], { version: '4', sqliteReady: true, quotaRetentionMs: 0, nowMs }), true);
+
+    // Seed a legacy uncompressed TEXT archived_events row directly
+    const rawDb = new DatabaseSync(store.path);
+    try {
+      const legacyRec = makeEv('ev-arch', 'arch', recentTs, 'arch@example.com');
+      rawDb.prepare('INSERT OR REPLACE INTO archived_events (id, source, conversation_id, timestamp_ms, payload) VALUES (?, ?, ?, ?, ?)')
+        .run(legacyRec.id, 'app', legacyRec.conversationId, legacyRec.timestampMs, JSON.stringify(legacyRec));
+    } finally {
+      rawDb.close();
+    }
+
+    assert.equal(store.compactStore({ nowMs }), true);
+    assert.equal(store.getMeta('compact_v1'), '1');
+    assert.equal(store.getMeta('archive_compressed_v1'), '1');
+
+    // Verify archived_events payload was converted to compressed BLOB and old quota_events row was pruned
+    const checkDb = new DatabaseSync(store.path, { readOnly: true });
+    try {
+      const qeIds = checkDb.prepare('SELECT id FROM quota_events').all().map(r => r.id);
+      assert.deepEqual(qeIds, ['ev-new']);
+      const archRow = checkDb.prepare('SELECT typeof(payload) as t FROM archived_events WHERE id = ?').get('ev-arch');
+      assert.equal(archRow?.t, 'blob');
+    } finally {
+      checkDb.close();
+    }
+
+    // Read archived event transparently
+    const archived = store.readArchivedEvents(0);
+    assert.deepEqual(archived.map(r => r.id), ['ev-arch']);
+
+    // Querying within 14d uses fast quota_events index
+    const recentOut = [];
+    assert.equal(store.forEachQuotaEvent(recentTs - 1000, ev => recentOut.push(ev.id)), true);
+    assert.deepEqual(recentOut, ['ev-new']);
+
+    // Querying older than quota_events_min_ts transparently falls back to files BLOBs
+    const fullOut = [];
+    assert.equal(store.forEachQuotaEvent(oldTs - 1000, ev => fullOut.push(ev.id)), true);
+    assert.deepEqual(fullOut.sort(), ['ev-new', 'ev-old']);
+    assert.equal(store.hasExplicitEmailSince(oldTs - 1000), true);
+  } finally {
+    store.close();
+  }
+});
+
+test('dashboard RPC filters by sinceMs and returns windowSinceMs', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'agy-dash-window-'));
+  const appDir = join(root, 'antigravity');
+  const dataDir = join(root, 'plugin-data');
+  const portFile = join(root, 'port');
+  const origin = 'https://127.0.0.1:5199';
+  const prevEnvDir = process.env.ANTIGRAVITY_APP_DATA_DIR;
+  const fetchBefore = globalThis.fetch;
+  let stop;
+  let receiveEvent;
+  let lastReply = null;
+  t.after(async () => {
+    await stop?.();
+    globalThis.fetch = fetchBefore;
+    if (prevEnvDir === undefined) delete process.env.ANTIGRAVITY_APP_DATA_DIR;
+    else process.env.ANTIGRAVITY_APP_DATA_DIR = prevEnvDir;
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  mkdirSync(appDir, { recursive: true });
+  mkdirSync(dataDir, { recursive: true });
+  process.env.ANTIGRAVITY_APP_DATA_DIR = appDir;
+  const nowSec = Math.floor(Date.now() / 1000);
+  writeSyntheticConversationDb(appDir, 'conv-old', { requestId: 'win-old', inTok: 100, sec: nowSec - 20 * 86400 });
+  writeSyntheticConversationDb(appDir, 'conv-new', { requestId: 'win-new', inTok: 200, sec: nowSec - 3600 });
+  writeFileSync(portFile, '12398\n');
+  writeFileSync(join(dataDir, 'settings.json'), JSON.stringify({ enabled: true, includeCliUsage: false }));
+  globalThis.fetch = async () => ({ json: async () => [{ id: 'w1', type: 'page', title: 'Antigravity', url: origin + '/c/a', webSocketDebuggerUrl: 'ws://127.0.0.1:12398/devtools/page/a' }] });
+
+  stop = startNativeIntegration({
+    portFile,
+    dataDir,
+    platform: 'darwin',
+    home: root,
+    sqliteOnly: true,
+    parseSessionData: () => ({}),
+    onStatus: () => {},
+    discover: async () => [],
+    connect: async () => ({
+      socket: { addEventListener() {}, close() {} },
+      onEvent(cb) { receiveEvent = cb; },
+      async send(method, params) {
+        if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: 'frame' } } };
+        if (method === 'Page.addScriptToEvaluateOnNewDocument') return { identifier: 'script' };
+        if (method === 'Runtime.evaluate' && params?.expression?.includes('navigator.userAgent')) return { result: { value: { isHub: true } } };
+        if (params?.expression?.startsWith('globalThis.__agyPowertoolsReceive?.(')) {
+          vm.runInNewContext(params.expression, { __agyPowertoolsReceive: (_id, data) => { lastReply = JSON.parse(JSON.stringify(data)); } });
+        }
+        return { result: { value: false } };
+      }
+    })
+  });
+  await stop.ready;
+  await receiveEvent({ method: 'Runtime.executionContextCreated', params: { context: { id: 9, origin, auxData: { isDefault: true, frameId: 'frame' } } } });
+  const rpc = async (method, payload = {}) => {
+    lastReply = null;
+    await receiveEvent({ method: 'Runtime.bindingCalled', params: { name: '__agyPowertoolsHost', executionContextId: 9, payload: JSON.stringify({ id: 1, method, ...payload }) } });
+    return lastReply;
+  };
+
+  const sinceMs = (nowSec - 5 * 86400) * 1000;
+  const windowed = await rpc('dashboard', { force: true, sinceMs });
+  assert.equal(windowed.windowSinceMs, sinceMs);
+  assert.deepEqual(windowed.requests.map(r => r.id), ['win-new']);
+
+  const full = await rpc('dashboard', { force: true, sinceMs: 0 });
+  assert.equal(full.windowSinceMs, 0);
+  assert.deepEqual(full.requests.map(r => r.id).sort(), ['win-new', 'win-old']);
+});
