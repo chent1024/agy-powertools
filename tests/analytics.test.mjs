@@ -1964,3 +1964,83 @@ test('dashboard RPC filters by sinceMs and returns windowSinceMs', async t => {
   assert.equal(full.windowSinceMs, 0);
   assert.deepEqual(full.requests.map(r => r.id).sort(), ['win-new', 'win-old']);
 });
+
+test('upsertFiles preserves quota_events_min_ts within 24h, rolls window daily, and recovers corrupt DB only on corruption errors', async t => {
+  const { DatabaseSync } = await import('node:sqlite');
+  const { openAnalyticsStore, QUOTA_EVENTS_RETENTION_MS, ANALYTICS_SQLITE_FILENAME } = await import('../lib/analytics-store.mjs');
+  const cacheDir = mkdtempSync(join(tmpdir(), 'agy-qe-rolling-'));
+  t.after(() => rmSync(cacheDir, { recursive: true, force: true }));
+
+  const baseNow = Date.now();
+  const makeEv = (id, convId, ts) => ({
+    id,
+    conversationId: convId,
+    source: 'app',
+    timestampMs: ts,
+    durationMs: 0,
+    model: 'Gemini 4 Carbon (High)',
+    responseModel: '',
+    inputTokens: 100,
+    cacheReadTokens: 0,
+    outputTokens: 50,
+    accountEmail: '',
+    unattributedExternal: false,
+    role: ''
+  });
+
+  const store = openAnalyticsStore(cacheDir);
+  assert.ok(store);
+  try {
+    const day0Min = baseNow - QUOTA_EVENTS_RETENTION_MS;
+    assert.equal(store.replaceAll([], { version: '4', sqliteReady: true, nowMs: baseNow }), true);
+    assert.equal(Number(store.getMeta('quota_events_min_ts')), day0Min);
+
+    // 1 hour later (same 24h window): event slightly older than (now - 14d) but newer than existingMinTs MUST be kept
+    const borderTs = day0Min + 10_000;
+    assert.equal(store.upsertFiles([
+      { name: 'c1.db', stamp: '1|', source: 'app', events: [makeEv('ev-border', 'c1', borderTs)] }
+    ], { version: '4', sqliteReady: true, nowMs: baseNow + 3600_000 }), true);
+    assert.equal(Number(store.getMeta('quota_events_min_ts')), day0Min);
+
+    const checkDb1 = new DatabaseSync(store.path, { readOnly: true });
+    try {
+      assert.deepEqual(checkDb1.prepare('SELECT id FROM quota_events').all().map(r => r.id), ['ev-border']);
+    } finally { checkDb1.close(); }
+
+    // 25 hours later: window rolls forward, ev-border is pruned, ev-fresh is kept
+    const laterNow = baseNow + 25 * 3600_000;
+    const freshTs = laterNow - 1000;
+    assert.equal(store.upsertFiles([
+      { name: 'c2.db', stamp: '1|', source: 'app', events: [makeEv('ev-fresh', 'c2', freshTs)] }
+    ], { version: '4', sqliteReady: true, nowMs: laterNow }), true);
+    assert.equal(Number(store.getMeta('quota_events_min_ts')), laterNow - QUOTA_EVENTS_RETENTION_MS);
+
+    const checkDb2 = new DatabaseSync(store.path, { readOnly: true });
+    try {
+      assert.deepEqual(checkDb2.prepare('SELECT id FROM quota_events').all().map(r => r.id), ['ev-fresh']);
+    } finally { checkDb2.close(); }
+  } finally {
+    store.close();
+  }
+
+  // Non-corruption error (corrupt test check vs valid DB under EXCLUSIVE lock) must NOT delete valid DB
+  const dbPath = join(cacheDir, ANALYTICS_SQLITE_FILENAME);
+  const holder = new DatabaseSync(dbPath);
+  try {
+    holder.exec('BEGIN EXCLUSIVE');
+    const busyOpen = openAnalyticsStore(cacheDir);
+    assert.equal(busyOpen, null, 'locked DB must return null instead of deleting DB');
+    assert.equal(existsSync(dbPath), true, 'valid DB file must remain intact on lock error');
+    holder.exec('ROLLBACK');
+  } finally {
+    holder.close();
+  }
+
+  // Truly corrupt DB file IS safely deleted and recreated
+  const corruptDir = mkdtempSync(join(tmpdir(), 'agy-qe-corrupt-'));
+  t.after(() => rmSync(corruptDir, { recursive: true, force: true }));
+  writeFileSync(join(corruptDir, ANALYTICS_SQLITE_FILENAME), Buffer.from('not a sqlite database at all'));
+  const recovered = openAnalyticsStore(corruptDir);
+  assert.ok(recovered, 'corrupt DB should be recovered');
+  recovered.close();
+});

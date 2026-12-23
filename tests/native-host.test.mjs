@@ -2035,6 +2035,9 @@ test('nativeSource omits eager native-panels.js and panels.ensureLoaded lazy-loa
   const hostSrc = readFileSync(new URL('../lib/native-host.mjs', import.meta.url), 'utf8');
   assert.match(hostSrc, /panelsDigest/);
   assert.match(hostSrc, /request\.method === 'panels\.ensureLoaded'/);
+  assert.doesNotMatch(hostSrc, /loadNativeBundle\._panelsCode/);
+  assert.doesNotMatch(hostSrc, /loadNativeBundle\._calendarVendorCode/);
+  assert.match(hostSrc, /pendingWakeDelayMs/);
   assert.match(hostSrc, /request\.method === 'mods\.list'/);
   assert.match(hostSrc, /import\('\.\/codex-bridge\.mjs'\)/);
   assert.match(hostSrc, /import\('\.\/webdav-sync\.mjs'\)/);
