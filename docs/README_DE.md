@@ -8,7 +8,7 @@
     <a href="https://github.com/WhiteBr1ck/agy-powertools/releases"><img src="https://img.shields.io/github/v/release/WhiteBr1ck/agy-powertools?label=Release&color=2563eb" height="20" alt="Release" /></a>
     <a href="https://github.com/WhiteBr1ck/agy-powertools/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/WhiteBr1ck/agy-powertools/ci.yml?label=CI" height="20" alt="CI" /></a>
     <a href="../LICENSE"><img src="https://img.shields.io/github/license/WhiteBr1ck/agy-powertools?label=License&color=16a34a" height="20" alt="MIT-Lizenz" /></a>
-    <img src="https://img.shields.io/badge/Antigravity-2.33--2.42%2B-0f172a" height="20" alt="Antigravity 2.33-2.42+" />
+    <img src="https://img.shields.io/badge/Antigravity-2.33--2.43%2B-0f172a" height="20" alt="Antigravity 2.33-2.43+" />
     <img src="https://img.shields.io/badge/Node.js-%3E%3D22.13-339933" height="20" alt="Node.js >= 22.13" />
     <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20WSL2-475569" height="20" alt="Plattform" />
   </p>
@@ -318,6 +318,45 @@ Die folgenden Erweiterungen werden unabhängig von Community-Autoren gepflegt un
 
 ## Changelog
 
+### v2.20.22
+
+**Fehlerbehebungen**
+- **fonts** Die App friert beim Öffnen der Schriftliste nicht mehr ein, wenn viele Schriften installiert sind (#838, PR #848)
+- **remote-control** Unterhaltungen auf anderen Geräten bleiben nicht mehr im Ladezustand hängen, und ältere Nachrichten werden wieder geladen (#845, PR #849)
+
+### v2.20.21
+
+**Fehlerbehebungen**
+- **accounts** Behoben: Der automatische Kontowechsel blieb aus, wenn das Kontingent aufgebraucht war, aber noch ein kleiner Rest angezeigt wurde. Für Orchestrator (Neon / Carbon) und Modelle eigener Anbieter werden nun passende Konten gefunden, und Konten ohne das aktuelle Modell werden übersprungen (#833)
+- **auto-allow** Behoben: Das automatische Zulassen von Berechtigungsanfragen funktionierte nicht, wenn Antigravity seine eigene nicht englische Oberfläche verwendet (#840)
+- **providers** Behoben: CommandCode-Anfragen wurden wegen fehlender Sitzungs-ID abgelehnt (#839)
+- **updates** Automatische Updates werden verschoben, solange externe Subagenten laufen, damit deren Arbeit nicht mehr unterbrochen wird (PR #844)
+- **install** Behoben: Installation und Updates schlugen fehl, wenn `.gemini` auf einem exFAT-Laufwerk liegt (#843)
+- **git** Behoben: Branches mit demselben Namen wie ein Tag wurden im Eingabefeld falsch aufgelistet und ließen sich nicht wechseln (PR #834)
+
+### v2.20.20
+
+**Fehlerbehebungen**
+- **prompt-enhance** Die Prompt-Verbesserung entfernt keine `@Datei`-Verweise und Slash-Befehle mehr. Fragen bleiben Fragen und werden nicht zu Änderungsaufträgen
+- **overview** Das Übersichtsfenster verschwindet nicht mehr, wenn das Fenster zwischen Bildschirmen mit unterschiedlicher Skalierung verschoben wird (PR #832)
+- **proxy** Proxys nur mit Passwort verlieren ihr Passwort nach einem Neustart aus der App nicht mehr und verbinden sich wieder (PR #827)
+- **subagents** Es wird nicht mehr die ursprüngliche Unterhaltung geweckt, wenn eine andere das Warten auf einen externen Subagenten übernommen hat (#828)
+
+<details>
+<summary>v2.20.19 / v2.20.0</summary>
+
+### v2.20.19
+
+**Fehlerbehebungen**
+- **translate** Denkblöcke werden nach dem Ende des Denkvorgangs nicht mehr vollständig neu übersetzt. Fertige Absätze bleiben erhalten, nur fehlende werden übersetzt (#822)
+- **remote-control** Fehlende Anzeige von Kontext, Geschwindigkeit und Nutzung in langen Remote-Control-Unterhaltungen behoben. Bei extrem langen Unterhaltungen kann sie weiterhin fehlen (PR #810)
+
+### v2.20.18
+
+**Fehlerbehebungen**
+- **compat** Anpassung an die geänderte Einstellungszeilen-Struktur in Antigravity 2.43.0, sodass die Kompatibilitätsprüfung den Plugin-Start nach dem Update nicht mehr blockiert (#817, #819, PR #812)
+- **i18n** Unterstützung der offiziellen mehrsprachigen Oberfläche in Antigravity 2.42+ / 2.43.0 für Seitenleisten-Gruppenstile, Kontextmenüs, Nur finale Antwort kopieren, Live-Statuserkennung und türkische Dauer-Labels (PR #821)
+
 ### v2.20.17
 
 **Fehlerbehebungen**
@@ -342,9 +381,6 @@ Die folgenden Erweiterungen werden unabhängig von Community-Autoren gepflegt un
 
 **Fehlerbehebungen**
 - **codex** Fehlerhafte `(+0 -0)`-Anzeige bei Dateiänderungen durch Codex-Sub-Agenten behoben: echte hinzugefügte/entfernte Zeilen und Diffs werden aus lokalen Sitzungsprotokollen gelesen, ohne Werte wird stattdessen die Änderungsart angezeigt
-
-<details>
-<summary>v2.20.14 / v2.20.0</summary>
 
 ### v2.20.14
 

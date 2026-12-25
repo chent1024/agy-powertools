@@ -903,3 +903,53 @@ test('selectApprovalOption never escalates once scope to session and delayed run
   assert.equal(clicks.length, 0, 'changed card fingerprint must prevent stale delayed approval click');
   ac.abort();
 });
+
+test('autoAllow reads Antigravity\'s own translations, including the Turbo label (#840)', async t => {
+  const catalogs = JSON.parse(readFileSync('tests/fixtures/antigravity-permission-labels.json', 'utf8'));
+  const previous = globalThis.chrome;
+  t.after(() => { if (previous === undefined) delete globalThis.chrome; else globalThis.chrome = previous; });
+  let language = '';
+  globalThis.chrome = { i18n: {
+    getUILanguage: () => language,
+    getMessage: (id, args = []) => (catalogs[language][id] || '').replace('$1', () => args[0] ?? '')
+  } };
+  const say = (id, ...args) => globalThis.chrome.i18n.getMessage(id, args);
+  const deny = () => `${say('1190890351674032105')}${say('7052872006247450196')}`;
+  const run = (options, { scope = 'once', modeLabel = say('8104587503264518019') } = {}) => {
+    const dom = buildConversationDom({
+      modeLabel,
+      submitLabel: `${say('4784115256611517727')} ↵`,
+      options: options.map((label, i) => ({ label: `${i + 1}${label}`, selected: i === 0 }))
+    });
+    const controller = installAutoAllow(dom.document, {
+      getOptions: () => ({ enabled: true, autoAllow: true, autoAllowTurboOnly: true, autoAllowScope: scope }),
+      observeDelayMs: 0, submitDelayMs: 0, pollIntervalMs: 0
+    });
+    controller.dispose();
+    return dom;
+  };
+
+  for (language of Object.keys(catalogs)) {
+    const command = 'npm test';
+    const once = say('1378651726657758906');
+    const session = say('6243707058681449913', command);
+    const global = say('4349849426042528615', command);
+
+    const onceDom = run([once, session, global, deny()]);
+    assert.deepEqual([onceDom.optionEls.map(el => el.clicks), onceDom.submitBtn.clicks], [[0, 0, 0, 0], 1], `${language}: once`);
+
+    const sessionDom = run([once, session, global, deny()], { scope: 'session' });
+    assert.deepEqual([sessionDom.optionEls.map(el => el.clicks), sessionDom.submitBtn.clicks], [[0, 1, 0, 0], 1], `${language}: session`);
+
+    for (const permanent of [
+      global, say('4180934570612426350', 'github.com'), say('8095077895714146477', 'github.com'), say('698506147144969492'),
+      say('8637607048819211471'), say('8793178711886519027', command), say('9192178776576062543', command)
+    ]) {
+      const dom = run([permanent, deny()], { scope: 'session' });
+      assert.equal(dom.submitBtn.clicks, 0, `${language}: must not approve ${permanent}`);
+    }
+
+    assert.equal(run([once, deny()], { modeLabel: 'Default' }).submitBtn.clicks, 0, `${language}: Turbo only`);
+    assert.equal(run(['Option A', 'Option B']).submitBtn.clicks, 0, `${language}: ordinary question`);
+  }
+});

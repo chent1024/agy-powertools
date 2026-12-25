@@ -1596,3 +1596,74 @@ test('Graceful schedule fallback reasons and local agentapi fallback when Sideca
   assert.ok(parsedSafe.ready[0].role.length <= 60);
   assert.equal(/[\r\n\t]/.test(parsedSafe.ready[0].role), false);
 });
+
+test('Issue #828: the conversation that takes over a wait is the one woken', async t => {
+  const tmp = makeTempDir('agy-wakeup-takeover-');
+  t.after(() => tmp.clean());
+  const dataDir = join(tmp.dir, 'data');
+  const runtimeDir = join(dataDir, 'runtime');
+  mkdirSync(runtimeDir, { recursive: true });
+  const dispatched = [];
+  const closeRuntime = await serveRuntime({
+    directory: runtimeDir,
+    version: '2.21.0',
+    stop: async () => {},
+    health: async () => ({ healthy: true, externalWakeCapable: true }),
+    onExternalWake: ({ batchId }) => {
+      dispatched.push(readBatch({ dataDir, batchId }).ownerConversationId);
+      return { ok: true };
+    }
+  });
+  t.after(() => closeRuntime());
+  const finish = new Map();
+  const mcp = createExternalAgentMcpServer({
+    dataDir, runtimeDir, env: {}, pluginRoot: PLUGIN_ROOT,
+    service: {
+      runWorker: ({ initialSessionId }) => new Promise(resolve => {
+        finish.set(initialSessionId, () => resolve({ ok: true, status: 'completed', sessionId: initialSessionId, text: 'done' }));
+      })
+    }
+  });
+  let calls = 0;
+  const as = async (conversationId, toolName, args) => {
+    recordOwnerClaim({
+      dataDir, conversationId, toolCallId: `tc_${++calls}`, toolName, prompt: args.prompt, cwd: args.cwd,
+      sessionId: args.sessionId, memberSessionIds: args.members?.map(member => member.sessionId)
+    });
+    return (await callMcpTool(mcp, toolName, args)).payload;
+  };
+  const launch = prompt => as('conv-parent', 'external_worker_run', { prompt, cwd: tmp.dir, async: true });
+  const wait = (conversationId, sessionId) => as(conversationId, 'external_worker_run', { sessionId, waitOnly: true, waitMs: 0 });
+  const complete = async (...sessionIds) => {
+    dispatched.length = 0;
+    for (const sessionId of sessionIds) finish.get(sessionId)();
+    await flushWakes(mcp);
+    return [...dispatched].sort();
+  };
+
+  // A wait from another conversation moves the single-worker wake to it, without creating a second one.
+  const moved = await launch('First job');
+  const taken = await wait('conv-sub', moved.sessionId);
+  assert.equal(taken.wakeArmed, true);
+  assert.equal(taken.batchId, moved.batchId);
+  assert.deepEqual(await complete(moved.sessionId), ['conv-sub']);
+
+  // Without a takeover, and when the parent takes the wait back, the parent is still woken.
+  const kept = await launch('Second job');
+  await wait('conv-parent', kept.sessionId);
+  assert.deepEqual(await complete(kept.sessionId), ['conv-parent']);
+  const returned = await launch('Third job');
+  await wait('conv-sub', returned.sessionId);
+  await wait('conv-parent', returned.sessionId);
+  assert.deepEqual(await complete(returned.sessionId), ['conv-parent']);
+
+  // Waiting on one member of the parent's group adds a wake for the waiter and leaves the group alone.
+  const a = await launch('Group job A');
+  const b = await launch('Group job B');
+  const group = await as('conv-parent', 'external_wait_workers', { members: [{ sessionId: a.sessionId }, { sessionId: b.sessionId }] });
+  const member = await wait('conv-sub', a.sessionId);
+  assert.notEqual(member.batchId, group.batchId);
+  assert.equal(readBatch({ dataDir, batchId: group.batchId }).ownerConversationId, 'conv-parent');
+  assert.deepEqual(await complete(a.sessionId), ['conv-sub']);
+  assert.deepEqual(await complete(b.sessionId), ['conv-parent']);
+});

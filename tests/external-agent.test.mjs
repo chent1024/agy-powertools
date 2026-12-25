@@ -3244,17 +3244,20 @@ function makeDirectWorkerFixture(t, {
   return { dataDir, cwd, providerStore, service, sessionPath, readSession };
 }
 
-test('OpenCode Go Direct API workers reuse their session through tool calls and persisted resumes', async t => {
+for (const [provider, baseUrl, header] of [
+  ['OpenCode Go', 'https://opencode.ai/inference/go/openai/v1', 'x-opencode-session'],
+  ['CommandCode', 'https://api.commandcode.ai/provider/v1', 'commandcode-session-id']
+]) test(`${provider} Direct API workers reuse their session through tool calls and persisted resumes`, async t => {
   const sessionIds = [];
   const fetcher = async (_url, init) => {
-    sessionIds.push(new Headers(init.headers).get('x-opencode-session'));
+    sessionIds.push(new Headers(init.headers).get(header));
     const message = sessionIds.length === 1
       ? { tool_calls: [{ id: 'list-1', type: 'function', function: { name: 'list_dir', arguments: '{"path":"."}' } }] }
       : { content: 'Done' };
     return Response.json({ choices: [{ message, finish_reason: message.tool_calls ? 'tool_calls' : 'stop' }] });
   };
   const { cwd, dataDir, providerStore, service, readSession, sessionPath } = makeDirectWorkerFixture(t, {
-    baseUrl: 'https://opencode.ai/inference/go/openai/v1', model: 'kimi-k3', fetcher
+    baseUrl, model: 'kimi-k3', fetcher
   });
   const worker = await service.runWorker({ prompt: 'List the workspace', cwd, enableProviderWebSearch: false });
   assert.equal(worker.ok, true, worker.error);

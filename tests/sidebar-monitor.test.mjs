@@ -4482,8 +4482,8 @@ test('Antigravity 2.42+/2.43.0 official i18n: syncNativeGroupMetrics resolves lo
       <div data-testid="sidebar-navigation-items">
         <a id="nav-link" href="/customizations" style="padding-inline-start:10px">插件</a>
       </div>
-      <button id="heading" aria-expanded="true" style="padding-inline-start:12px;font-size:12px;font-weight:500;line-height:16px;color:rgb(161, 161, 170)">
-        <span class="text-muted-foreground">项目</span>
+      <button id="heading" aria-expanded="true" style="padding-inline-start:12px">
+        <span class="text-muted-foreground" style="font-size:12px;font-weight:500;line-height:16px;color:rgb(161, 161, 170)">项目</span>
       </button>
     </div>
   `);

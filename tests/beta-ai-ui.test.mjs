@@ -1010,6 +1010,53 @@ test('Streaming thinking block translates ready paragraphs immediately and flush
 });
 
 // ---------------------------------------------------------------------------
+test('Issue #822: a thinking block remounted after streaming requests only its missing paragraph', async t => {
+  const harness = createHarness({
+    enabled: true,
+    language: 'zh-CN',
+    betaThinkingTranslate: true,
+    betaThinkingDisplay: 'replace',
+    betaThinkingTrigger: 'auto'
+  }, { useFakeTimers: true });
+  const { h, document, api, env, requests, flushMicrotasks } = harness;
+  const markdown = () => h('div', { 'data-markdown-root': 'true' },
+    h('p', {}, 'First finished thought.'),
+    h('p', {}, 'Second finished thought.'),
+    h('p', {}, 'Tail still arriving.'));
+  const trigger = h('button', { 'data-testid': 'thinking-collapsible-trigger', 'aria-expanded': 'true' },
+    h('span', { className: 'animate-spin' }), 'Thinking...');
+  const wrap = h('div', {}, markdown());
+  const view = h('div', { 'data-testid': 'conversation-view' }, h('div', {}, trigger, wrap));
+  document.body.appendChild(view);
+  let releaseTail;
+  harness.setRequestHandler((method, params) => {
+    if (method !== 'beta.translateThinking') return { ok: true };
+    const reply = { ok: true, text: `[ZH] ${params.text}` };
+    return params.text.startsWith('Tail') ? new Promise(resolve => { releaseTail = () => resolve(reply); }) : reply;
+  });
+  const controller = api.mountBetaAi(env);
+  t.after(() => controller.dispose());
+  await flushMicrotasks();
+  const texts = () => requests.filter(r => r.method === 'beta.translateThinking').map(r => r.params.text);
+  assert.deepEqual(texts(), ['First finished thought.', 'Second finished thought.']);
+
+  // The app rebuilds the block when thinking ends, before the tail was translated.
+  trigger.textContent = 'Thought for 4s';
+  wrap.firstChild.remove();
+  wrap.appendChild(markdown());
+  controller.sync();
+  await flushMicrotasks();
+  const shown = () => view.querySelector('.agy-beta-translate-body').textContent;
+  assert.deepEqual(texts().slice(2), ['Tail still arriving.']);
+  assert.ok(shown().includes('[ZH] First finished thought.') && shown().includes('[ZH] Second finished thought.'));
+  releaseTail();
+  await flushMicrotasks();
+  assert.ok(shown().includes('[ZH] Tail still arriving.'));
+  controller.sync();
+  await flushMicrotasks();
+  assert.equal(texts().length, 3);
+});
+
 test('a completed turn checks the host even when virtualization leaves old or no visible turns', async () => {
   const harness = createHarness({ enabled: true, betaComposerPredict: true });
   const { h, document, api, env, requests, flushMicrotasks } = harness;
@@ -3986,4 +4033,48 @@ test('Issue #508: side-question-tab-conversation thinking block and activity ste
   await new Promise(resolve => setTimeout(resolve, 70));
   await flushMicrotasks();
   assert.equal(sideStepSpan.textContent, '正在读取侧面提问文件');
+});
+
+test('prompt enhancement sends reference tokens, applies them, and keeps the draft when one is lost', async t => {
+  const harness = createHarness({ betaPromptEnhance: true, betaComposerPredict: false, betaThinkingTranslate: false });
+  const { h, document, requests, flushMicrotasks } = harness;
+  const editor = h('div', { contenteditable: 'true', role: 'textbox' }, 'fix  please');
+  const sendBtn = h('button', { type: 'button', 'data-testid': 'send-button' }, 'Send');
+  document.body.appendChild(h('div', { 'data-testid': 'conversation-view' },
+    h('div', { className: 'surface-composer-card' }, h('div', { 'data-testid': 'agent-input-box' }, editor), h('div', {}, sendBtn))));
+  const references = [{ token: '{{ref1}}', label: '@app.js (file)', node: { type: 'contextScopeItemMention' } }];
+  const applied = [];
+  harness.env.adapter = {
+    readComposerDraft: el => ({ text: el.textContent, snapshot: { json: JSON.stringify(el.textContent), text: el.textContent } }),
+    replaceComposerText: () => assert.fail('a draft with references must not be replaced by plain text'),
+    composerReferences: () => ({ text: 'fix {{ref1}} please', references }),
+    applyComposerRewrite: (text, refs, el) => {
+      applied.push([text, refs]);
+      if (!text.includes('{{ref1}}')) return '';
+      return (el.textContent = text.replace('{{ref1}}', ''));
+    }
+  };
+  let enhanced = 'Fix the crash.';
+  harness.setRequestHandler(() => ({ ok: true, enhanced }));
+  const controller = harness.api.mountBetaAi(harness.env);
+  t.after(() => controller.dispose());
+  const run = async () => {
+    document.querySelector('[data-testid="agy-composer-enhance-btn"]').dispatchEvent({ type: 'click', preventDefault() {}, stopPropagation() {} });
+    await flushMicrotasks();
+  };
+  const error = () => document.querySelector('[data-testid="agy-composer-enhance-error"]');
+
+  await run();
+  assert.equal(requests[0].params.draft, 'fix {{ref1}} please');
+  assert.deepEqual(JSON.parse(JSON.stringify(requests[0].params.references)), [{ token: '{{ref1}}', label: '@app.js (file)' }]);
+  assert.equal(editor.textContent, 'fix  please');
+  assert.equal(error().style.display, '');
+  assert.match(error().textContent, /已保留原内容/);
+
+  enhanced = 'Find why {{ref1}} crashes.';
+  await run();
+  assert.equal(applied.at(-1)[1], references);
+  assert.equal(editor.textContent, 'Find why  crashes.');
+  assert.equal(error().style.display, 'none');
+  assert.equal(document.querySelector('[data-testid="agy-composer-enhance-undo"]').style.display, '');
 });

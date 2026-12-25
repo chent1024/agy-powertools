@@ -8,7 +8,7 @@
     <a href="https://github.com/WhiteBr1ck/agy-powertools/releases"><img src="https://img.shields.io/github/v/release/WhiteBr1ck/agy-powertools?label=Release&color=2563eb" height="20" alt="Release" /></a>
     <a href="https://github.com/WhiteBr1ck/agy-powertools/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/WhiteBr1ck/agy-powertools/ci.yml?label=CI" height="20" alt="CI" /></a>
     <a href="../LICENSE"><img src="https://img.shields.io/github/license/WhiteBr1ck/agy-powertools?label=License&color=16a34a" height="20" alt="MIT License" /></a>
-    <img src="https://img.shields.io/badge/Antigravity-2.33--2.42%2B-0f172a" height="20" alt="Antigravity 2.33-2.42+" />
+    <img src="https://img.shields.io/badge/Antigravity-2.33--2.43%2B-0f172a" height="20" alt="Antigravity 2.33-2.43+" />
     <img src="https://img.shields.io/badge/Node.js-%3E%3D22.13-339933" height="20" alt="Node.js >= 22.13" />
     <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20WSL2-475569" height="20" alt="Platform" />
   </p>
@@ -318,6 +318,45 @@ sh ./install.sh
 
 ## 변경 이력
 
+### v2.20.22
+
+**버그 수정**
+- **fonts** 설치된 글꼴이 많을 때 글꼴 목록을 열면 앱이 멈추는 문제 수정 (#838, PR #848)
+- **remote-control** 다른 기기의 대화가 계속 로딩 중으로 표시되고 이전 메시지도 자주 불러오지 못하는 문제 수정 (#845, PR #849)
+
+### v2.20.21
+
+**버그 수정**
+- **accounts** 할당량을 모두 썼는데도 소량이 남은 것으로 표시될 때 계정이 자동 전환되지 않던 문제를 수정했습니다. Orchestrator (Neon / Carbon) 및 사용자 지정 공급자 모델에서도 후보 계정을 찾고, 현재 모델을 지원하지 않는 계정은 건너뜁니다 (#833)
+- **auto-allow** Antigravity 자체의 한국어 등 영어가 아닌 인터페이스에서 권한 요청 자동 허용이 작동하지 않던 문제 수정 (#840)
+- **providers** 세션 ID가 없어 CommandCode 요청이 거부되던 문제 수정 (#839)
+- **updates** 외부 하위 에이전트가 실행되는 동안 자동 업데이트를 미뤄 진행 중인 작업이 중단되지 않도록 수정 (PR #844)
+- **install** `.gemini`가 exFAT 드라이브에 있을 때 설치와 업데이트가 실패하던 문제 수정 (#843)
+- **git** 태그와 이름이 같은 브랜치가 입력창 목록에 잘못 표시되고 전환되지 않던 문제 수정 (PR #834)
+
+### v2.20.20
+
+**버그 수정**
+- **prompt-enhance** 프롬프트 향상 후 `@파일` 참조와 슬래시 명령이 사라지던 문제 수정. 질문 초안은 질문으로 유지되며 코드 변경 요청으로 바뀌지 않습니다
+- **overview** 배율이 다른 디스플레이 사이로 창을 옮긴 뒤 오른쪽 개요 패널이 사라지던 문제 수정 (PR #832)
+- **proxy** 비밀번호만 있는 프록시가 앱 내 재시작 후 비밀번호를 잃고 연결되지 않던 문제 수정 (PR #827)
+- **subagents** 다른 대화가 외부 하위 에이전트 대기를 이어받은 뒤에도 완료 시 원래 대화가 깨어나던 문제 수정 (#828)
+
+<details>
+<summary>v2.20.19 / v2.20.0</summary>
+
+### v2.20.19
+
+**버그 수정**
+- **translate** 사고가 끝난 뒤 블록 전체가 다시 번역되던 문제 수정. 번역된 단락은 유지하고 빠진 부분만 번역합니다 (#822)
+- **remote-control** 긴 Remote Control 대화에서 컨텍스트, 속도, 사용량이 표시되지 않던 문제 수정. 매우 긴 대화에서는 여전히 표시되지 않을 수 있습니다 (PR #810)
+
+### v2.20.18
+
+**버그 수정**
+- **compat** Antigravity 2.43.0 의 설정 행 구조 변경에 대응해 업데이트 후 호환성 보호로 플러그인이 로드되지 않던 문제를 수정 (#817, #819, PR #812)
+- **i18n** Antigravity 2.42+ / 2.43.0 공식 다국어 UI 에서 사이드바 그룹 스타일 동기화, 우클릭 메뉴, 최종 답변만 복사, 실시간 세션 상태 감지 및 터키어 소요 시간 라벨 인식을 수정 (PR #821)
+
 ### v2.20.17
 
 **버그 수정**
@@ -342,9 +381,6 @@ sh ./install.sh
 
 **버그 수정**
 - **codex** Codex 외부 서브에이전트의 파일 수정이 `(+0 -0)`으로 표시되던 문제를 수정해 로컬 세션 기록에서 실제 추가/삭제 줄 수와 변경 내역을 복원하고, 줄 수를 알 수 없을 때는 작업 유형을 표시
-
-<details>
-<summary>v2.20.14 / v2.20.0</summary>
 
 ### v2.20.14
 

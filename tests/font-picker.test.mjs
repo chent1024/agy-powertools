@@ -4,13 +4,21 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { DEFAULT_SETTINGS } from '../lib/settings.mjs';
 
-function picker(loadLocalFonts, fontError = '', language = 'zh-CN', initialOptions = {}) {
+function picker(loadLocalFonts, fontError = '', language = 'zh-CN', initialOptions = {}, componentName = 'CustomFontSetting', extraEnv = {}) {
   let states = [], index = 0, options = { ...DEFAULT_SETTINGS, language, ...initialOptions };
+  let effectIndex = 0, effectDeps = [];
   const calls = [];
   const React = {
     createElement: (type, props, ...children) => ({ type, props: props || {}, children }), Fragment: 'fragment',
     useState(initial) { const n = index++; if (!(n in states)) states[n] = initial; return [states[n], value => { states[n] = value; }]; },
-    useEffect() {}, useSyncExternalStore: (_, snapshot) => snapshot()
+    useEffect(fn, deps) {
+      const n = effectIndex++;
+      if (!extraEnv.runEffects) return;
+      const prev = effectDeps[n];
+      const changed = !prev || !deps || deps.length !== prev.length || deps.some((v, i) => !Object.is(v, prev[i]));
+      if (changed) { effectDeps[n] = deps ? [...deps] : null; fn(); }
+    },
+    useSyncExternalStore: (_, snapshot) => snapshot()
   };
   const context = vm.createContext({ React, window: {},
     document: { createElement: () => ({ dataset: {} }), head: { append() {} } },
@@ -23,7 +31,8 @@ function picker(loadLocalFonts, fontError = '', language = 'zh-CN', initialOptio
     fontInfo: name => name === 'Test Family' ? { cn: '测试字体', tw: '測試字體', weights: [400, 600, 700] }
       : name === 'Single Weight' ? { cn: '单字重字体', weights: [400] } : {},
     state: () => null,
-    async change(patch) { calls.push(JSON.parse(JSON.stringify(patch))); options = { ...options, ...patch }; }
+    async change(patch) { calls.push(JSON.parse(JSON.stringify(patch))); options = { ...options, ...patch }; },
+    ...extraEnv
   });
   function all(node, predicate) {
     if (!node || typeof node !== 'object') return [];
@@ -47,10 +56,11 @@ function picker(loadLocalFonts, fontError = '', language = 'zh-CN', initialOptio
   };
   const component = all(panels.Settings(), node => node.type?.name === 'CustomFontSetting')[0].type;
   states = [];
-  const render = () => { index = 0; return expand(component()); };
+  const render = () => { index = 0; effectIndex = 0; return expand(component()); };
   const byId = (tree, id) => all(tree, node => node.props?.['data-testid'] === id);
   const open = tree => all(tree, node => node.type === 'popover')[0].props.onOpenChange(true);
-  return { render, all, byId, open, calls };
+  const close = tree => all(tree, node => node.type === 'popover')[0].props.onOpenChange(false);
+  return { render, all, byId, open, close, calls };
 }
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
@@ -167,5 +177,101 @@ test('searches both scripts in all UI languages and saves the CSS family', async
     await tick();
     assert.deepEqual(ui.calls,[{customFont:'Test Family',customFontWeight:0}]);
     assert.equal(ui.byId(ui.render(),'agy-font-picker-trigger')[0].children[0].children[0],expected);
+  }
+});
+
+test('Issue #838: 大字体库按虚拟窗口渲染并仅按需本地化可见字体，关闭时暂停并清空选项', async () => {
+  const manyFonts = Array.from({ length: 300 }, (_, i) => `Font ${String(i).padStart(3, '0')}`);
+  const loadArgs = [], localizeCalls = [];
+  let pauses = 0;
+  const ui = picker(
+    async opts => { loadArgs.push({ ...opts }); return manyFonts; },
+    '', 'zh-CN', {}, 'CustomFontSetting',
+    {
+      runEffects: true,
+      localizeFonts: (families, opts) => localizeCalls.push({ families: families ? [...families] : null, all: Boolean(opts?.all) }),
+      pauseFontLocalization: () => { pauses++; }
+    }
+  );
+  ui.open(ui.render());
+  await tick();
+  let tree = ui.render();
+  assert.deepEqual(loadArgs, [{ reuse: true, localize: false }]);
+  let options = ui.byId(tree, 'agy-font-picker-option');
+  assert.ok(options.length > 0 && options.length <= 20, `expected bounded virtual window, got ${options.length}`);
+  assert.equal(options[0].props['data-font-family'], 'Font 000');
+  assert.equal(ui.byId(tree, 'agy-font-picker-spacer-top').length, 0);
+  assert.equal(ui.byId(tree, 'agy-font-picker-spacer-bottom').length, 1);
+  assert.equal(localizeCalls.at(-1).all, false);
+  assert.equal(localizeCalls.at(-1).families.length, options.length);
+
+  // 滚动后窗口下移且渲染节点数仍保持受控
+  const listbox = ui.all(tree, n => n.props?.role === 'listbox')[0];
+  listbox.props.onScroll({ currentTarget: { scrollTop: 3600 } });
+  tree = ui.render();
+  options = ui.byId(tree, 'agy-font-picker-option');
+  assert.ok(options.length > 0 && options.length <= 20);
+  assert.notEqual(options[0].props['data-font-family'], 'Font 000');
+  assert.equal(ui.byId(tree, 'agy-font-picker-spacer-top').length, 1);
+  assert.equal(ui.byId(tree, 'agy-font-picker-spacer-bottom').length, 1);
+
+  // 输入 ASCII 搜索不触发全量扫描；输入中文搜索才触发后台全量补齐
+  ui.byId(tree, 'agy-font-picker-search')[0].props.onChange({ target: { value: 'Font 250' } });
+  tree = ui.render();
+  assert.deepEqual(ui.byId(tree, 'agy-font-picker-option').map(n => n.props['data-font-family']), ['Font 250']);
+  assert.equal(localizeCalls.at(-1).all, false);
+
+  ui.byId(tree, 'agy-font-picker-search')[0].props.onChange({ target: { value: '微软' } });
+  tree = ui.render();
+  assert.equal(localizeCalls.at(-1).all, true);
+
+  // 关闭弹窗立即停止本地化并卸载选项节点
+  const pausesBeforeClose = pauses;
+  ui.close(tree);
+  tree = ui.render();
+  assert.equal(ui.byId(tree, 'agy-font-picker-option').length, 0);
+  assert.ok(pauses > pausesBeforeClose);
+});
+
+test('Issue #838: 大字体库中的方向键、Home 与 End 按完整列表移动焦点', async () => {
+  for (const [componentName, prefix] of [['CustomFontSetting', 'agy-font-picker']]) {
+    const names = Array.from({ length: 200 }, (_, i) => `Font ${String(i).padStart(3, '0')}`);
+    const ui = picker(async () => names, '', 'en', {}, componentName, { runEffects: true });
+    ui.open(ui.render());
+    await tick();
+    let focused = '', handlers = new Map();
+    const listNode = { scrollTop: 0, querySelectorAll: () => [...handlers.values()].map(item => item.node) };
+    const paint = () => {
+      const tree = ui.render();
+      handlers = new Map(ui.byId(tree, `${prefix}-option`).map(option => {
+        const name = option.props['data-font-family'];
+        return [name, { option, node: { dataset: { fontFamily: name }, parentElement: listNode, focus: () => { focused = name; } } }];
+      }));
+      ui.all(tree, node => node.props?.role === 'listbox')[0].props.ref(listNode);
+    };
+    const press = (name, key) => {
+      const { option, node } = handlers.get(name);
+      focused = '';
+      option.props.onKeyDown({ key, preventDefault() {}, currentTarget: node });
+    };
+    paint();
+    const lastRendered = [...handlers.keys()].at(-1), below = names[names.indexOf(lastRendered) + 1];
+    for (const [from, key, expected] of [
+      ['Font 000', 'ArrowDown', 'Font 001'], [lastRendered, 'ArrowDown', below],
+      [below, 'Home', 'Font 000'], ['Font 000', 'End', 'Font 199'],
+      ['Font 199', 'ArrowDown', 'Font 000'], ['Font 000', 'ArrowUp', 'Font 199']
+    ]) {
+      press(from, key);
+      if (!focused) {
+        const listQuery = listNode.querySelectorAll;
+        // React focuses after commit: hand the effect the rows that this render produces.
+        listNode.querySelectorAll = () => names.map(name => ({ dataset: { fontFamily: name }, focus: () => { focused = name; } }));
+        paint();
+        listNode.querySelectorAll = listQuery;
+      }
+      assert.equal(focused, expected, `${componentName} ${from} ${key}`);
+      assert.ok(handlers.has(expected), `${expected} must be rendered after ${key}`);
+      paint();
+    }
   }
 });

@@ -12,7 +12,7 @@ import {fileURLToPath,pathToFileURL} from 'node:url';
 import {gzipSync} from 'node:zlib';
 import vm from 'node:vm';
 import {collectPackage,writePackage,encodePackage,decodePackage,validatePackage,sha256,releaseName} from '../lib/package.mjs';
-import {installationPaths,maintenancePaths,installPlugin,uninstallPlugin,updateInstalledComponentSettings,atomicJson,assertOwnedPath,recoverInterruptedInstall,removeTreeEntries,repairInstalledWakeupHook,markHostManagedSidecar,isHostManagedSidecar,inspectPendingInstallRecovery,isMaintenanceLockBusy} from '../lib/lifecycle.mjs';
+import {acquireOperationLock,installationPaths,maintenancePaths,installPlugin,uninstallPlugin,updateInstalledComponentSettings,atomicJson,assertOwnedPath,recoverInterruptedInstall,removeTreeEntries,repairInstalledWakeupHook,markHostManagedSidecar,isHostManagedSidecar,inspectPendingInstallRecovery,isMaintenanceLockBusy} from '../lib/lifecycle.mjs';
 import {runUpdateJob,runUpdateWorkerCli,updateStatus,updateState,startUpdate} from '../lib/update-manager.mjs';
 import {serveRuntime,stopRuntimes,waitForRuntime,runtimeRecords} from '../lib/runtime-control.mjs';
 import { createSettingsStore } from '../lib/settings.mjs';
@@ -2362,4 +2362,18 @@ test('installPlugin rotates UUID backups keeping 3 newest and preserves non-UUID
   } finally {
     s.clean();
   }
+});
+
+test('operation lock falls back when exFAT reports EISDIR for hard links (#843)', t => {
+  const root = mkdtempSync(join(tmpdir(), 'agy-exfat-lock-'));
+  t.mock.method(fs, 'linkSync', () => { throw Object.assign(new Error('EISDIR: illegal operation on a directory, link'), { code: 'EISDIR' }); });
+  syncBuiltinESMExports();
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); rmSync(root, { recursive: true, force: true }); });
+  mkdirSync(join(root, '.gemini'), { recursive: true });
+  const paths = maintenancePaths(root);
+  mkdirSync(paths.data, { recursive: true });
+  const lock = join(paths.data, 'maintenance.lock');
+  const owner = acquireOperationLock(paths, lock, 'busy', new Set());
+  assert.equal(JSON.parse(readFileSync(lock, 'utf8')).nonce, owner.nonce);
+  assert.deepEqual(readdirSync(paths.data), ['maintenance.lock']);
 });

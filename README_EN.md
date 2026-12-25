@@ -8,7 +8,7 @@
     <a href="https://github.com/WhiteBr1ck/agy-powertools/releases"><img src="https://img.shields.io/github/v/release/WhiteBr1ck/agy-powertools?label=Release&color=2563eb" height="20" alt="Release" /></a>
     <a href="https://github.com/WhiteBr1ck/agy-powertools/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/WhiteBr1ck/agy-powertools/ci.yml?label=CI" height="20" alt="CI" /></a>
     <a href="LICENSE"><img src="https://img.shields.io/github/license/WhiteBr1ck/agy-powertools?label=License&color=16a34a" height="20" alt="MIT License" /></a>
-    <img src="https://img.shields.io/badge/Antigravity-2.33--2.42%2B-0f172a" height="20" alt="Antigravity 2.33-2.42+" />
+    <img src="https://img.shields.io/badge/Antigravity-2.33--2.43%2B-0f172a" height="20" alt="Antigravity 2.33-2.43+" />
     <img src="https://img.shields.io/badge/Node.js-%3E%3D22.13-339933" height="20" alt="Node.js >= 22.13" />
     <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20WSL2-475569" height="20" alt="Platform" />
   </p>
@@ -318,6 +318,45 @@ The extensions below are maintained and published independently by community aut
 
 ## Changelog
 
+### v2.20.22
+
+**Bug Fixes**
+- **fonts** Fix the app freezing when the font list opens on computers with many installed fonts (#838, PR #848)
+- **remote-control** Fix conversations on other devices staying on the loading screen and older messages often failing to load (#845, PR #849)
+
+### v2.20.21
+
+**Bug Fixes**
+- **accounts** Fix auto-switch not triggering when the quota is used up but a small remainder is still shown. Candidate accounts are now found for Orchestrator (Neon / Carbon) and custom provider models, and accounts without the current model are skipped (#833)
+- **auto-allow** Fix auto-allow for permission prompts not working when Antigravity uses its own non-English interface (#840)
+- **providers** Fix CommandCode requests being rejected because the session ID was missing (#839)
+- **updates** Postpone automatic updates while external subagents are running, so their work is no longer interrupted (PR #844)
+- **install** Fix installs and updates failing when `.gemini` is on an exFAT drive (#843)
+- **git** Fix branches that share a name with a tag being listed incorrectly in the composer and failing to switch (PR #834)
+
+### v2.20.20
+
+**Bug Fixes**
+- **prompt-enhance** Fix prompt enhancement dropping `@file` references and slash commands. Questions now stay questions instead of turning into requests to change code
+- **overview** Fix the Overview panel disappearing after the window moves between displays with different scaling (PR #832)
+- **proxy** Fix password-only proxies losing their password and failing to connect after an in-app restart (PR #827)
+- **subagents** Fix the original conversation being woken when another conversation had taken over waiting on an external subagent (#828)
+
+<details>
+<summary>v2.20.19 / v2.20.0</summary>
+
+### v2.20.19
+
+**Bug Fixes**
+- **translate** Fix whole thinking blocks being translated again after thinking ends. Finished paragraphs are kept and only missing ones are translated (#822)
+- **remote-control** Fix long Remote Control conversations not showing context, speed, and usage. Extremely long conversations may still not show them (PR #810)
+
+### v2.20.18
+
+**Bug Fixes**
+- **compat** Support the updated Antigravity 2.43.0 settings row structure, fixing the compatibility guard error that blocked plugin startup after updating (#817, #819, PR #812)
+- **i18n** Support Antigravity 2.42+ / 2.43.0 official localized UI for sidebar group styling, conversation right-click menus, Copy final answer only, live session state detection, and Turkish duration labels (PR #821)
+
 ### v2.20.17
 
 **Bug Fixes**
@@ -342,9 +381,6 @@ The extensions below are maintained and published independently by community aut
 
 **Bug Fixes**
 - **codex** Fix Codex external subagent file edits showing `(+0 -0)` by recovering actual added/removed line counts and diffs from local session logs, and show the change kind instead of fabricating `(+0 -0)` when counts are unavailable
-
-<details>
-<summary>v2.20.14 / v2.20.0</summary>
 
 ### v2.20.14
 

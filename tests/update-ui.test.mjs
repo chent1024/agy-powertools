@@ -439,15 +439,21 @@ function createUpdateBannerHarness({ settings, onHost, pathname = '/c/conv-upd-t
   });
   const head = makeEl('head');
   const body = makeEl('body');
+  const docListeners = new Map();
+  let visibilityState = 'visible';
   let capturedEnv = null;
   const ctx = vm.createContext({
     document: {
       readyState: 'complete',
+      get visibilityState() { return visibilityState; },
       head,
       body,
       documentElement: { toggleAttribute() {}, removeAttribute() {}, setAttribute() {}, style: { setProperty() {}, removeProperty() {} } },
       createElement: tag => makeEl(tag),
-      addEventListener() {},
+      addEventListener(type, fn) {
+        if (!docListeners.has(type)) docListeners.set(type, []);
+        docListeners.get(type).push(fn);
+      },
       querySelector: () => null,
       querySelectorAll: () => []
     },
@@ -502,7 +508,11 @@ function createUpdateBannerHarness({ settings, onHost, pathname = '/c/conv-upd-t
   const collectText = node => !node ? '' : (node.textContent || '') + (node.children || []).map(collectText).join(' ');
   const activeBanner = () => body.children.filter(c => c.dataset?.testid === 'agy-update-prompt-banner' && c.isConnected).at(-1) || null;
   const activeProxyBanner = () => body.children.filter(c => c.dataset?.testid === 'agy-proxy-prompt-banner' && c.isConnected).at(-1) || null;
-  return { ctx, head, body, intervals, timeouts, openedUrls, navigated, walk, collectText, activeBanner, activeProxyBanner, env: () => capturedEnv };
+  const setVisibility = next => {
+    visibilityState = next;
+    for (const fn of docListeners.get('visibilitychange') || []) fn();
+  };
+  return { ctx, head, body, intervals, timeouts, openedUrls, navigated, walk, collectText, activeBanner, activeProxyBanner, setVisibility, env: () => capturedEnv };
 }
 
 async function automaticUpdateHarness(t, { pathname, running = false, respond } = {}) {
@@ -1323,4 +1333,103 @@ test('PreviousAccountRecovery and ModalFrame backdrop opt out of Electron window
   assert.equal(tree.props.style.WebkitAppRegion, 'no-drag');
   assert.equal(tree.props.style.appRegion, 'no-drag');
   assert.match(styles.join('\n'), /\.pt-acct-modal-backdrop\{[^}]*-webkit-app-region:\s*no-drag/i);
+});
+
+test('#835 automatic update respects externalRuntimeBusy, retries after 30s deferral without spamming, and resumes on visibilitychange', async t => {
+  let busy = true;
+  let installMode = 'ok';
+  const ui = await automaticUpdateHarness(t, {
+    respond(msg, reply) {
+      if (msg.method === 'state') {
+        reply({ unchanged: true, conversationId: msg.conversationId, ...(busy ? { externalRuntimeBusy: true } : {}) });
+        return true;
+      }
+      if (msg.method === 'update.install') {
+        if (installMode === 'defer') {
+          reply({ status: 'skipped', reason: 'external-workers-active' });
+          return true;
+        }
+        reply({ status: 'preparing', version: msg.version });
+        return true;
+      }
+    }
+  });
+
+  // 1. state 报告 externalRuntimeBusy: true 时，不发起 update.install。
+  await ui.idle();
+  await ui.env().checkForUpdateNotice();
+  assert.equal(ui.installs().length, 0);
+
+  // 2. state 变为 externalRuntimeBusy: false 后，自动续装一次。
+  busy = false;
+  installMode = 'defer';
+  await ui.idle();
+  assert.equal(ui.installs().length, 1);
+
+  // 3. 后端因外部子代理延后后，2s 周期刷新不会高频重复请求；30s 退避到期后自动重试。
+  await ui.idle();
+  assert.equal(ui.installs().length, 1);
+  installMode = 'ok';
+  await ui.expire(30000);
+  assert.equal(ui.installs().length, 2);
+  assert.notEqual(ui.installs()[0].attemptId, ui.installs()[1].attemptId);
+});
+
+test('#835 visibilitychange resumes deferred automatic update check and respects disabling auto-update during deferral', async t => {
+  let deferNext = true;
+  let statusReply = null;
+  const ui = await automaticUpdateHarness(t, {
+    pathname: '/',
+    respond(msg, reply) {
+      if (msg.method === 'update.install') {
+        if (deferNext) {
+          deferNext = false;
+          reply({ status: 'skipped', reason: 'external-workers-active' });
+          return true;
+        }
+        reply({ status: 'preparing', version: msg.version });
+        return true;
+      }
+      if (msg.method === 'update.status' && statusReply) {
+        reply(statusReply);
+        return true;
+      }
+    }
+  });
+
+  // 1. 首页无会话收到直返延后后，窗口隐藏期间到期不自动发起请求；重新可见后恢复检查并续装。
+  await ui.env().checkForUpdateNotice();
+  assert.equal(ui.installs().length, 1);
+  ui.setVisibility('hidden');
+  await ui.expire(30000);
+  assert.equal(ui.installs().length, 1, 'hidden window must not auto-install when retry timer fires');
+  ui.setVisibility('visible');
+  await tick();
+  assert.equal(ui.installs().length, 2);
+
+  // 2. 轮询 update.status 收到异步延后后，若用户在冷却期内关闭 autoInstallUpdates，到期不再续装。
+  const ui2 = await automaticUpdateHarness(t, {
+    pathname: '/',
+    respond(msg, reply) {
+      if (msg.method === 'update.install') {
+        reply({ status: 'preparing', version: msg.version });
+        return true;
+      }
+      if (msg.method === 'update.status') {
+        reply({ status: 'skipped', reason: 'external-workers-active', version: '2.99.0', attemptId: ui2.installs().at(-1).attemptId });
+        return true;
+      }
+    }
+  });
+  await ui2.env().checkForUpdateNotice();
+  assert.equal(ui2.installs().length, 1);
+  const poll = ui2.polls()[0];
+  assert.ok(poll);
+  poll.fn();
+  await tick();
+  await ui2.env().change({ autoInstallUpdates: false });
+  assert.equal(ui2.timeouts.some(item => item.ms === 30000 && !item.cleared), false, 'disabling autoInstallUpdates must cancel deferred retry timer');
+  await ui2.idle();
+  assert.equal(ui2.installs().length, 1, 'disabled autoInstallUpdates must prevent deferred retry');
+  assert.ok(ui2.action('install'), 'manual install button remains available');
 });

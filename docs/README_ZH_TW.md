@@ -8,7 +8,7 @@
     <a href="https://github.com/WhiteBr1ck/agy-powertools/releases"><img src="https://img.shields.io/github/v/release/WhiteBr1ck/agy-powertools?label=Release&color=2563eb" height="20" alt="Release" /></a>
     <a href="https://github.com/WhiteBr1ck/agy-powertools/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/WhiteBr1ck/agy-powertools/ci.yml?label=CI" height="20" alt="CI" /></a>
     <a href="../LICENSE"><img src="https://img.shields.io/github/license/WhiteBr1ck/agy-powertools?label=License&color=16a34a" height="20" alt="MIT License" /></a>
-    <img src="https://img.shields.io/badge/Antigravity-2.33--2.42%2B-0f172a" height="20" alt="Antigravity 2.33-2.42+" />
+    <img src="https://img.shields.io/badge/Antigravity-2.33--2.43%2B-0f172a" height="20" alt="Antigravity 2.33-2.43+" />
     <img src="https://img.shields.io/badge/Node.js-%3E%3D22.13-339933" height="20" alt="Node.js >= 22.13" />
     <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20WSL2-475569" height="20" alt="Platform" />
   </p>
@@ -318,6 +318,45 @@ sh ./install.sh
 
 ## 更新日誌
 
+### v2.20.22
+
+**問題修復**
+- **fonts** 修復安裝的字型較多時，開啟字型選擇列表會卡死的問題 (#838, PR #848)
+- **remote-control** 修復開啟其他裝置上的對話時一直顯示載入中、歷史訊息也經常載入失敗的問題 (#845, PR #849)
+
+### v2.20.21
+
+**問題修復**
+- **accounts** 修復額度實際已用完但仍顯示剩餘少量時不自動切換帳號的問題；使用 Orchestrator (Neon / Carbon) 或自訂供應商模型時可以正常選擇候選帳號，也不再切到不支援目前模型的帳號 (#833)
+- **auto-allow** 修復 Antigravity 使用官方中文等非英文介面時，自動允許權限審批不生效的問題 (#840)
+- **providers** 修復使用 CommandCode 供應商時，請求因缺少工作階段識別碼而被拒絕的問題 (#839)
+- **updates** 外部子智慧體執行期間延後自動更新，不再中斷正在執行的任務 (PR #844)
+- **install** 修復 `.gemini` 位於 exFAT 磁碟分割區時安裝與更新失敗的問題 (#843)
+- **git** 修復分支與標籤同名時，輸入框分支清單顯示錯誤且無法切換的問題 (PR #834)
+
+### v2.20.20
+
+**問題修復**
+- **prompt-enhance** 修復提示詞增強後 `@檔案` 引用和斜線指令標籤遺失的問題；提問類草稿增強後仍是提問，不會變成修改程式碼的要求
+- **overview** 修復視窗在不同縮放比例的顯示器之間移動後，右側概覽面板消失的問題 (PR #832)
+- **proxy** 修復只填密碼的代理在應用內重新啟動後遺失密碼、無法連線的問題 (PR #827)
+- **subagents** 修復另一個會話接手等待外部子代理後，任務完成時仍喚醒原會話的問題 (#828)
+
+<details>
+<summary>v2.20.19 / v2.20.0</summary>
+
+### v2.20.19
+
+**問題修復**
+- **translate** 修復思考結束後整段重新翻譯的問題，已譯好的段落會保留，只補譯缺少的部分 (#822)
+- **remote-control** 修復較長的遠端控制會話不顯示上下文、速度與用量的問題；特別長的會話仍可能不顯示 (PR #810)
+
+### v2.20.18
+
+**問題修復**
+- **compat** 適配 Antigravity 2.43.0 的設定列結構變更，修復升級後觸發相容保護導致外掛無法載入的問題 (#817, #819, PR #812)
+- **i18n** 適配 Antigravity 2.42+ / 2.43.0 官方多語系介面下的側邊欄分組樣式同步、右鍵選單、僅複製最終回答、對話狀態讀取與土耳其語耗時標籤辨識 (PR #821)
+
 ### v2.20.17
 
 **問題修復**
@@ -342,9 +381,6 @@ sh ./install.sh
 
 **問題修復**
 - **codex** 修復 Codex 外部子智慧體修改檔案時面板顯示 `(+0 -0)` 的問題，改為從本機對話紀錄還原真實增刪行數與變更差異；無法取得行數時顯示操作類型，不再誤報 `(+0 -0)`
-
-<details>
-<summary>v2.20.14 / v2.20.0</summary>
 
 ### v2.20.14
 

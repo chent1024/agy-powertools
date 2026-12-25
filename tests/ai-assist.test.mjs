@@ -178,6 +178,37 @@ test('OpenCode Go session IDs stay on HTTPS generation endpoints through redirec
   }
 });
 
+test('CommandCode gets one stable session ID per conversation, only on its own generation endpoints (#839)', async () => {
+  const baseUrl = 'https://api.commandcode.ai/provider/v1';
+  const calls = [];
+  const request = {
+    protocol: 'openai', baseUrl, model: 'test', apiKey: 'test-key', prompt: 'Test', conversationId: 'private-conversation-id',
+    fetcher: async (url, init) => {
+      const headers = new Headers(init.headers);
+      calls.push([url, headers.get('commandcode-session-id'), headers.has('x-opencode-session')]);
+      return makeJsonResponse(url.endsWith('/messages')
+        ? { content: [{ type: 'text', text: 'OK' }] }
+        : { choices: [{ message: { content: 'OK' } }], output_text: 'OK', data: [{ id: 'test' }] });
+    }
+  };
+  await completeText(request);
+  await streamText({ ...request, prompt: 'Second turn' });
+  await completeText({ ...request, protocol: 'openai-responses' });
+  await completeText({ ...request, protocol: 'anthropic' });
+  assert.deepEqual(calls.map(call => call[0].slice(baseUrl.length)), ['/chat/completions', '/chat/completions', '/responses', '/messages']);
+  assert.match(calls[0][1], /^ses_[a-f0-9]{32}$/);
+  assert.ok(calls.every(call => call[1] === calls[0][1] && call[2] === false));
+
+  await completeText({ ...request, conversationId: 'other-conversation' });
+  assert.match(calls.at(-1)[1], /^ses_[a-f0-9]{32}$/);
+  assert.notEqual(calls.at(-1)[1], calls[0][1]);
+
+  await listModels(request);
+  assert.equal(calls.at(-1)[1], null);
+  await completeText({ ...request, baseUrl: 'https://api.commandcode.ai.example.net/provider/v1' });
+  assert.equal(calls.at(-1)[1], null);
+});
+
 test('temperature negative cache is scoped, expires, clears and requires a successful retry', async t => {
   const base = { provider: 'openai', baseUrl: 'https://relay.example.com/v1', model: 'o3-mini', apiKey: 'test-key', prompt: 'Run', temperature: 0.3 };
   const success = () => makeJsonResponse({ choices: [{ message: { content: 'Done' } }] });

@@ -9,7 +9,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { atomicJson, installPlugin, maintenancePaths, markHostManagedSidecar, inspectPendingInstallRecovery, isMaintenanceLockBusy } from '../lib/lifecycle.mjs';
 import { collectPackage, encodePackage, releaseName, sha256 } from '../lib/package.mjs';
 import { waitForRuntime } from '../lib/runtime-control.mjs';
-import { DETACHED_RECOVERY_COOLDOWN_MS, DETACHED_RECOVERY_MAX_ATTEMPTS, awaitUpdateWorkerGrant, isSupportedUpdateNodeVersion, launchWindowsUpdateWorker, recoverUpdateJob, resetDetachedInstallRecoveryAttempts, runRecoveryJob, runUpdateJob, runUpdateWorkerCli, scheduleDetachedInstallRecovery, startUpdate, updateStatus } from '../lib/update-manager.mjs';
+import { DETACHED_RECOVERY_COOLDOWN_MS, DETACHED_RECOVERY_MAX_ATTEMPTS, awaitUpdateWorkerGrant, isSupportedUpdateNodeVersion, stageWorkerBootstrap, launchWindowsUpdateWorker, recoverUpdateJob, resetDetachedInstallRecoveryAttempts, runRecoveryJob, runUpdateJob, runUpdateWorkerCli, scheduleDetachedInstallRecovery, startUpdate, updateStatus } from '../lib/update-manager.mjs';
 import { waitForStartupInstallRecovery } from '../sidecars/inspector/main.mjs';
 import { checkForUpdates, compareVersions, createUpdateCheckStore, extractChangelogSection, extractReleaseNotesForLanguage, fetchLocalizedReleaseNotes, githubRepository, isSameMajorVersion } from '../lib/updates.mjs';
 
@@ -2184,4 +2184,181 @@ test('non-semver currentVersion does not treat compareVersions() === null as >= 
   const status = await updateStatus(home, 'dev');
   assert.equal(status.status, 'completed', 'null >= 0 must not clear completed update state');
   assert.equal(existsSync(statusPath), true, 'update-state.json must not be deleted for non-semver currentVersion');
+});
+
+test('#835 automatic update defers when external workers are busy at start, download, and pre-replace stages, while manual updates proceed', async t => {
+  const { home, paths, options, version, ready } = automaticUpdateFixture(t);
+  const workerFile = join(paths.data, 'external-workers', 'live-status', 'codex_835_1.json');
+  const setBusy = busy => {
+    mkdirSync(dirname(workerFile), { recursive: true });
+    atomicJson(workerFile, {
+      updatedAt: Date.now(),
+      record: busy
+        ? { sessionId: 'codex_835_1', runId: 'run_835_1', status: 'running', pid: process.pid, startedAt: Date.now() - 1000, updatedAt: Date.now() }
+        : { sessionId: 'codex_835_1', runId: 'run_835_1', status: 'completed', finishedAt: Date.now(), updatedAt: Date.now() }
+    });
+  };
+
+  // 1. 启动前已有存活外部子代理 -> 自动更新直接延后，不拉起 worker、不留锁。
+  setBusy(true);
+  const deferredAtStart = await startUpdate({ ...options, automatic: true });
+  assert.deepEqual(deferredAtStart, { status: 'skipped', reason: 'external-workers-active' });
+  assert.equal(existsSync(join(paths.data, 'update.lock')), false);
+  assert.equal(existsSync(join(paths.data, 'jobs')), false);
+
+  // 2. 手动更新（省略 automatic）在有活跃子代理时仍可正常发起且 plan 不带 automatic。
+  let manualPlan;
+  const manualStarted = await startUpdate({
+    currentVersion: options.currentVersion,
+    expectedVersion: version,
+    home,
+    project: options.project,
+    fetcher: options.fetcher,
+    launch: async (_script, planPath) => {
+      manualPlan = ready(planPath);
+      return process.pid;
+    }
+  });
+  assert.equal(manualStarted.status, 'preparing');
+  assert.equal(manualPlan.automatic, undefined);
+  rmSync(manualPlan.job, { recursive: true, force: true });
+  rmSync(join(paths.data, 'update.lock'), { force: true });
+  rmSync(join(paths.data, 'update-state.json'), { force: true });
+
+  // 3. 空闲时启动自动更新，下载阶段新启动子代理 -> runUpdateJob 写入 skipped 并清理锁与 job。
+  setBusy(false);
+  const pkgBundle = collectPackage(resolve('.'));
+  const targetBundle = {
+    ...pkgBundle,
+    version,
+    files: pkgBundle.files.map(file => {
+      if (file.path === 'package.json' || file.path === 'plugin.json') {
+        const parsed = JSON.parse(Buffer.from(file.data, 'base64').toString('utf8'));
+        parsed.version = version;
+        const buf = Buffer.from(JSON.stringify(parsed));
+        return { path: file.path, sha256: sha256(buf), data: buf.toString('base64') };
+      }
+      if (file.path === 'sidecars/inspector/sidecar.json') {
+        const parsed = JSON.parse(Buffer.from(file.data, 'base64').toString('utf8'));
+        parsed.env = { ...(parsed.env || {}), AGY_POWERTOOLS_VERSION: version };
+        const buf = Buffer.from(JSON.stringify(parsed));
+        return { path: file.path, sha256: sha256(buf), data: buf.toString('base64') };
+      }
+      return file;
+    })
+  };
+  const encodedBytes = encodePackage(targetBundle);
+  const digest = sha256(encodedBytes);
+  let autoPlan;
+  const startedAuto = await startUpdate({
+    ...options,
+    automatic: true,
+    fetcher: async () => Response.json({
+      tag_name: 'v' + version,
+      assets: [{ name: releaseName(version), state: 'uploaded', digest: 'sha256:' + digest }]
+    }),
+    launch: async (_script, planPath) => {
+      autoPlan = ready(planPath);
+      return process.pid;
+    }
+  });
+  assert.equal(startedAuto.status, 'preparing');
+  assert.equal(autoPlan.automatic, true);
+
+  const downloadDeferred = await runUpdateJob(autoPlan, {
+    fetcher: async () => {
+      setBusy(true);
+      return new Response(encodedBytes, { status: 200 });
+    }
+  });
+  assert.deepEqual(downloadDeferred, {
+    status: 'skipped',
+    reason: 'external-workers-active',
+    version,
+    attemptId: options.attemptId
+  });
+  assert.equal(existsSync(autoPlan.job), false);
+  assert.equal(existsSync(join(paths.data, 'update.lock')), false);
+  assert.equal((await updateStatus(home, options.currentVersion, options.attemptId)).reason, 'external-workers-active');
+  // 无 attemptId 时对外显示 idle（避免 About 页展示空白状态），但保留 state 文件供协调器在 31 分钟后核对。
+  assert.deepEqual(await updateStatus(home, options.currentVersion), { status: 'idle' });
+  assert.equal(existsSync(join(paths.data, 'update-state.json')), true);
+
+  // 4. 安装准备阶段（installPlugin 解压完成、停服前 beforeReplace）出现子代理 -> 不禁用插件、不写恢复标记、清理 staging 与 job。
+  setBusy(false);
+  mkdirSync(join(paths.root, 'config'), { recursive: true });
+  atomicJson(paths.config, { plugins: { 'agy-powertools': { enabled: true } } });
+  let preReplacePlan;
+  await startUpdate({
+    ...options,
+    attemptId: 'window-pre-replace',
+    automatic: true,
+    fetcher: async () => Response.json({
+      tag_name: 'v' + version,
+      assets: [{ name: releaseName(version), state: 'uploaded', digest: 'sha256:' + digest }]
+    }),
+    launch: async (_script, planPath) => {
+      preReplacePlan = ready(planPath);
+      return process.pid;
+    }
+  });
+  let checkCalls = 0;
+  const preReplaceDeferred = await runUpdateJob(preReplacePlan, {
+    fetcher: async () => new Response(encodedBytes, { status: 200 }),
+    checkExternalRuntimeBusy: () => {
+      checkCalls += 1;
+      // 第 1 次在 runUpdateJob 下载校验后返回空闲，第 2 次在 installPlugin 停服前返回繁忙。
+      return checkCalls >= 2;
+    }
+  });
+  assert.equal(preReplaceDeferred.status, 'skipped');
+  assert.equal(preReplaceDeferred.reason, 'external-workers-active');
+  assert.equal(checkCalls >= 2, true);
+  assert.equal(JSON.parse(readFileSync(paths.config, 'utf8')).plugins['agy-powertools'].enabled, true);
+  assert.equal(existsSync(join(paths.data, 'install-recovery.json')), false);
+  assert.equal(existsSync(join(paths.data, 'update.lock')), false);
+  assert.equal(existsSync(preReplacePlan.job), false);
+  const stagingDir = join(paths.data, 'staging');
+  assert.equal(existsSync(stagingDir) ? readdirSync(stagingDir).length : 0, 0);
+
+  // 5. 空闲后自动更新可正常完成安装。
+  let finalPlan;
+  await startUpdate({
+    ...options,
+    attemptId: 'window-final',
+    automatic: true,
+    fetcher: async () => Response.json({
+      tag_name: 'v' + version,
+      assets: [{ name: releaseName(version), state: 'uploaded', digest: 'sha256:' + digest }]
+    }),
+    launch: async (_script, planPath) => {
+      finalPlan = ready(planPath);
+      return process.pid;
+    }
+  });
+  let stopCalled = false;
+  const completed = await runUpdateJob(finalPlan, {
+    fetcher: async () => new Response(encodedBytes, { status: 200 }),
+    verify: async () => {},
+    checkExternalRuntimeBusy: () => false
+  });
+  assert.equal(completed.version, version);
+  assert.equal(stopCalled, false);
+  assert.equal((await updateStatus(home, options.currentVersion, 'window-final')).status, 'completed');
+});
+
+test('#835 staged update worker bootstrap loads update-manager.mjs cleanly in an isolated process', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-bootstrap-835-'));
+  try {
+    stageWorkerBootstrap(resolve('.'), dir);
+    const entryUrl = pathToFileURL(join(dir, 'bootstrap', 'lib', 'update-manager.mjs')).href;
+    const res = spawnSync(process.execPath, [
+      '--input-type=module',
+      '-e',
+      `const mod = await import(${JSON.stringify(entryUrl)}); if (typeof mod.runUpdateJob !== 'function' || typeof mod.startUpdate !== 'function') process.exit(2);`
+    ], { encoding: 'utf8' });
+    assert.equal(res.status, 0, res.stderr || res.stdout);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

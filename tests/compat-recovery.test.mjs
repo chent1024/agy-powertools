@@ -528,6 +528,86 @@ test('startNativeIntegration reports blocked compatibility errors once to onStat
   }
 });
 
+test('#835 compatibility recovery clears persisted attempt after sync and async external-worker deferrals while preserving failure cooldown', async t => {
+  const check = async () => ({ status: 'available', version: '2.20.7', canInstall: true });
+  let mode = 'sync-defer';
+  const h = makeHarness({
+    check,
+    getUpdateStatus: updateStatus,
+    installUpdate: async opts => {
+      assert.equal(opts.automatic, true);
+      if (mode === 'sync-defer') return { status: 'skipped', reason: 'external-workers-active' };
+      if (mode === 'async-defer') {
+        const statePath = join(installationPaths(h.dir).data, 'update-state.json');
+        writeFileSync(statePath, JSON.stringify({
+          status: 'skipped',
+          reason: 'external-workers-active',
+          version: opts.expectedVersion,
+          attemptId: opts.attemptId,
+          at: Date.now()
+        }));
+        return { status: 'preparing', version: opts.expectedVersion, attemptId: opts.attemptId };
+      }
+      if (mode === 'fail') throw new Error('disk full');
+      return { status: 'preparing', version: opts.expectedVersion, attemptId: opts.attemptId };
+    }
+  });
+  t.after(h.cleanup);
+
+  // 1. 同步延后：撤销尝试记录，进入 30s 短退避，到期后可重试。
+  const syncRes = await h.coordinator.report({ error: 'compat', clientVersion: '2.43.0' });
+  assert.equal(syncRes.action, 'skip');
+  assert.equal(syncRes.reason, 'external-workers-active');
+  assert.equal((await h.coordinator.report({ error: 'compat', clientVersion: '2.43.0' })).reason, 'cooldown');
+  h.advance(30_000);
+
+  // 2. 异步延后：worker 稍后才将 update-state.json 写为 skipped/external-workers-active。
+  mode = 'async-defer';
+  const started = await h.coordinator.report({ error: 'compat', clientVersion: '2.43.0' });
+  assert.equal(started.action, 'installing');
+  const persisted = JSON.parse(readFileSync(join(installationPaths(h.dir).data, 'compat-recovery.json'), 'utf8'));
+  assert.equal(persisted[0].attemptId, started.attemptId);
+
+  // 31 分钟后不应被 24h already-attempted 拦住，继续发起第二次并再次异步延后以验证重启恢复。
+  h.advance(31 * 60 * 1000);
+  const deferredAgain = await h.coordinator.report({ error: 'compat', clientVersion: '2.43.0' });
+  assert.equal(deferredAgain.action, 'installing');
+  assert.notEqual(deferredAgain.attemptId, started.attemptId);
+  h.coordinator.dispose();
+
+  // 模拟进程重启后重建协调器：读取 compat-recovery.json 中的 attemptId，核对 update-state.json 后撤销并重新安装。
+  const restarted = makeHarness({
+    dir: h.dir,
+    check,
+    startNow: h.now() + 31 * 60 * 1000,
+    getUpdateStatus: updateStatus,
+    installUpdate: async opts => {
+      assert.equal(opts.automatic, true);
+      return { status: 'preparing', version: opts.expectedVersion, attemptId: opts.attemptId };
+    }
+  });
+  const recovered = await restarted.coordinator.report({ error: 'compat', clientVersion: '2.43.0' });
+  assert.equal(recovered.action, 'installing');
+  assert.notEqual(recovered.attemptId, deferredAgain.attemptId);
+  // 若该次尝试未写 skipped/external-workers-active，防重复保护依然生效。
+  restarted.advance(31 * 60 * 1000);
+  assert.equal((await restarted.coordinator.report({ error: 'compat', clientVersion: '2.43.0' })).reason, 'already-attempted');
+  restarted.coordinator.dispose();
+
+  // 3. 真正的安装失败仍保留 24h 防重复冷却。
+  const failDir = mkdtempSync(join(tmpdir(), 'agy-compat-fail-835-'));
+  const failing = makeHarness({
+    dir: failDir,
+    check,
+    getUpdateStatus: updateStatus,
+    installUpdate: async () => { throw new Error('disk full'); }
+  });
+  t.after(failing.cleanup);
+  assert.equal((await failing.coordinator.report()).reason, 'install-error');
+  failing.advance(31 * 60 * 1000);
+  assert.equal((await failing.coordinator.report()).reason, 'already-attempted');
+});
+
 test('sidecar main wires createCompatibilityRecoveryCoordinator cleanly without forbidden middle dots', () => {
   const mainSrc = readFileSync(new URL('../sidecars/inspector/main.mjs', import.meta.url), 'utf8');
   assert.match(mainSrc, /createCompatibilityRecoveryCoordinator\(/);

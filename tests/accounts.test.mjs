@@ -9697,3 +9697,38 @@ test('accountSupportsModel and rankAutoSwitchCandidates allow paid accounts wher
     ['pro-shared-argon']
   );
 });
+
+test('Issue #833: auto-switch matches orchestrators, ignores disabled models, and falls back to quota for external models', async () => {
+  const { accountSupportsModel, rankAutoSwitchCandidates, resolveModelQuotaGroup } = await import('../lib/account-helpers.mjs');
+  const groups = [
+    { displayName: 'Gemini Models', buckets: [{ bucketId: 'gemini-5h', window: '5h', remainingFraction: 0.9 }] },
+    { displayName: 'Claude and GPT models', buckets: [{ bucketId: '3p-5h', window: '5h', remainingFraction: 0.9 }] }
+  ];
+  const account = (id, availableModels, tier = 'Google AI Pro') => ({ id, email: `${id}@example.com`, hasCredential: true, tier: { name: tier }, groups, availableModels });
+  const pro = account('pro', ['gemini-4-neon-high', 'gemini-4-carbon-high', 'gemini-pro-orchestrator-neon', 'gemini-pro-orchestrator', 'claude-opus-5-5-high']);
+  const trial = account('trial', ['gemini-4-hydrogen-high', 'gemini-4-neon-disabled', 'gemini-4-carbon-disabled', 'gemini-pro-orchestrator-neon-disabled', 'claude-opus-5-5-disabled']);
+  const carbonOnly = account('carbon', ['gemini-4-neon-high', 'gemini-4-carbon-high', 'gemini-pro-orchestrator']);
+  const free = account('free', undefined, 'Free');
+
+  for (const model of ['Orchestrator (Neon)', 'Orchestrator (Carbon)', 'Orchestrator']) {
+    assert.equal(resolveModelQuotaGroup(model), 'gemini', model);
+    assert.equal(accountSupportsModel(pro, model, 'gemini'), true, model);
+    assert.equal(accountSupportsModel(trial, model, 'gemini'), false, model);
+    assert.equal(accountSupportsModel(free, model, 'gemini'), false, model);
+  }
+  assert.equal(accountSupportsModel(carbonOnly, 'Orchestrator (Carbon)', 'gemini'), true);
+  assert.equal(accountSupportsModel(carbonOnly, 'Orchestrator (Neon)', 'gemini'), false);
+  for (const model of ['Gemini Neon (High)', 'Gemini 4 Carbon (High)', 'Claude Opus 5.5']) {
+    assert.equal(accountSupportsModel(pro, model), true, model);
+    assert.equal(accountSupportsModel(trial, model), false, model);
+  }
+  assert.equal(accountSupportsModel(trial, 'Gemini Hydrogen (High)', 'gemini'), true);
+  // A list with only disabled models supports none of them.
+  assert.equal(accountSupportsModel(account('none', ['gemini-4-neon-disabled']), 'Gemini Neon (High)', 'gemini'), false);
+
+  const rank = (activeModel, options = {}) => rankAutoSwitchCandidates([{ ...pro, id: 'active' }, pro, trial], 'active', 'gemini', Date.now(), 0.05, { activeModel, ...options }).map(row => row.acct.id);
+  assert.deepEqual(rank('Orchestrator (Neon)'), ['pro']);
+  assert.deepEqual(rank('Orchestrator (Neon)', { autoSwitchQuotaGroup: 'active' }), ['pro']);
+  assert.deepEqual(rank('Gemini Neon (High)'), ['pro']);
+  assert.deepEqual(rank('DeepSeek V4').sort(), ['pro', 'trial']);
+});

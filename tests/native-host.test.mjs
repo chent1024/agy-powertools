@@ -2081,3 +2081,80 @@ test('nativeSource omits eager native-panels.js and panels.ensureLoaded lazy-loa
   assert.equal(lastReply?.ok, true, 'panels.ensureLoaded must succeed even when disabled');
   assert.equal(evaluatedPanels, true);
 });
+
+test('#835 native host attaches local externalRuntimeBusy to state replies and defers automatic update.install', async t => {
+  const appDataDir = mkdtempSync(join(tmpdir(), 'agy-host-835-'));
+  const previous = process.env.ANTIGRAVITY_APP_DATA_DIR;
+  process.env.ANTIGRAVITY_APP_DATA_DIR = appDataDir;
+  t.after(() => {
+    if (previous === undefined) delete process.env.ANTIGRAVITY_APP_DATA_DIR;
+    else process.env.ANTIGRAVITY_APP_DATA_DIR = previous;
+    rmSync(appDataDir, { recursive: true, force: true });
+  });
+  const conversationId = 'conv-835';
+  const logs = join(appDataDir, 'brain', conversationId, '.system_generated', 'logs');
+  mkdirSync(logs, { recursive: true });
+  writeFileSync(join(logs, 'transcript.jsonl'), '{}\n');
+
+  const installCalls = [];
+  const { rpc, dataDir } = await startHost(t, {
+    evaluateProbe: () => ({ result: { value: { isHub: true } } }),
+    options: {
+      settings: { get: () => ({ enabled: true, autoCheckUpdates: true, autoInstallUpdates: true, updateChannel: 'stable' }) },
+      parseSessionData: id => ({ conversationId: id, requests: [] }),
+      installUpdate: async opts => {
+        installCalls.push(opts);
+        return { status: 'preparing', version: opts.expectedVersion, attemptId: opts.attemptId };
+      }
+    }
+  });
+
+  const workerFile = join(dataDir, 'external-workers', 'live-status', 'codex_host_835.json');
+  const writeWorker = status => {
+    mkdirSync(join(dataDir, 'external-workers', 'live-status'), { recursive: true });
+    writeFileSync(workerFile, JSON.stringify({
+      updatedAt: Date.now(),
+      record: status === 'running'
+        ? { sessionId: 'codex_host_835', runId: 'run_h1', status: 'running', pid: process.pid, startedAt: Date.now() - 1000, updatedAt: Date.now() }
+        : { sessionId: 'codex_host_835', runId: 'run_h1', status: 'completed', finishedAt: Date.now(), updatedAt: Date.now() }
+    }));
+  };
+
+  // 1. 活跃子代理存在时，自动安装被拒绝并返回 external-workers-active，state 也附带 externalRuntimeBusy: true。
+  writeWorker('running');
+  const deferred = await rpc('update.install', undefined, {
+    version: '2.99.0',
+    automatic: true,
+    attemptId: 'attempt-835-1',
+    channel: 'stable'
+  });
+  assert.deepEqual(deferred, { status: 'skipped', reason: 'external-workers-active' });
+  assert.equal(installCalls.length, 0);
+
+  const busyState = await rpc('state', undefined, { conversationId });
+  assert.equal(busyState.externalRuntimeBusy, true);
+  const unchangedBusy = await rpc('state', undefined, { conversationId, knownRev: busyState.stateRev });
+  assert.equal(unchangedBusy.unchanged, true);
+  assert.equal(unchangedBusy.externalRuntimeBusy, true);
+
+  // 2. 手动更新（无 automatic）在有活跃子代理时不受阻塞且不传 automatic。
+  const manual = await rpc('update.install', undefined, { version: '2.99.0' });
+  assert.equal(manual.status, 'preparing');
+  assert.equal(installCalls.length, 1);
+  assert.equal(installCalls[0].automatic, undefined);
+
+  // 3. 子代理完成后，实时检测立即放行自动更新并透传 automatic: true，同时刷新缓存后的 state 返回 false。
+  writeWorker('completed');
+  const auto = await rpc('update.install', undefined, {
+    version: '2.99.0',
+    automatic: true,
+    attemptId: 'attempt-835-2',
+    channel: 'stable'
+  });
+  assert.equal(auto.status, 'preparing');
+  assert.equal(installCalls.length, 2);
+  assert.equal(installCalls[1].automatic, true);
+
+  const idleState = await rpc('state', undefined, { conversationId, knownRev: busyState.stateRev });
+  assert.equal(idleState.externalRuntimeBusy, undefined);
+});

@@ -625,6 +625,36 @@ test('listWorkspaceBranches and switchWorkspaceBranch list worktree occupancy, s
   assert.equal(opBlocked.code, 'OPERATION_IN_PROGRESS');
 });
 
+test('branches that share a name with a tag are listed and switched by their branch name', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'agy-w3-git-tag-'));
+  t.after(() => {
+    clearGitContextCache();
+    rmSync(root, { recursive: true, force: true });
+  });
+  const repoDir = join(root, 'repo');
+  mkdirSync(repoDir, { recursive: true });
+  const runGit = args => execFileSync('git', args, { cwd: repoDir, windowsHide: true, encoding: 'utf8', stdio: 'pipe' });
+  runGit(['init', '-b', 'main']);
+  runGit(['config', 'user.email', 'test@example.com']);
+  runGit(['config', 'user.name', 'Test User']);
+  runGit(['commit', '--allow-empty', '-m', 'init']);
+  for (const name of ['v1.0', 'v2.0']) {
+    runGit(['branch', name]);
+    runGit(['tag', name]);
+  }
+  runGit(['worktree', 'add', join(root, 'wt-v2'), 'refs/heads/v2.0']);
+  runGit(['-C', join(root, 'wt-v2'), 'symbolic-ref', 'HEAD', 'refs/heads/v2.0']);
+
+  const listed = await listWorkspaceBranches(repoDir);
+  assert.deepEqual(listed.branches.map(b => b.name), ['main', 'v1.0', 'v2.0']);
+  assert.ok(listed.branches[2].checkedOutPath.endsWith('wt-v2'), 'a branch open in another worktree stays marked as occupied');
+
+  const switched = await switchWorkspaceBranch(repoDir, 'v1.0');
+  assert.equal(switched.ok, true, switched.error);
+  assert.equal(switched.branch, 'v1.0');
+  assert.equal(runGit(['symbolic-ref', 'HEAD']).trim(), 'refs/heads/v1.0');
+});
+
 test('Wave 3 runtime modules lib/git-context.mjs and lib/locales/wave3.mjs are packaged and validated as required', () => {
   const pkgRoot = fileURLToPath(new URL('..', import.meta.url));
   const bundle = collectPackage(pkgRoot);

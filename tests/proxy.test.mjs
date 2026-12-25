@@ -1454,3 +1454,71 @@ test('HTTPS proxy pooling reuses tunnels, drains retired agents and isolates TLS
     await httpsServer.close();
   }
 });
+
+test('SOCKS5 CONNECT rejects >255-byte hostnames before sending truncated uint8 length frames', async () => {
+  let connectStageChunks = 0;
+  let observedHost = '';
+  const socksProxy = await listenTcp(clientSocket => {
+    let stage = 'greeting';
+    let buf = Buffer.alloc(0);
+    clientSocket.on('data', chunk => {
+      buf = Buffer.concat([buf, chunk]);
+      if (stage === 'greeting' && buf.length >= 3) {
+        buf = buf.subarray(2 + buf[1]);
+        stage = 'connect';
+        clientSocket.write(Buffer.from([0x05, 0x00]));
+      }
+      if (stage === 'connect' && buf.length > 0) {
+        connectStageChunks++;
+        if (buf.length >= 5 && buf[3] === 0x03) {
+          const dlen = buf[4];
+          if (buf.length >= 5 + dlen + 2) {
+            observedHost = buf.subarray(5, 5 + dlen).toString('ascii');
+            clientSocket.write(Buffer.from([0x05, 0x00, 0x00, 0x01, 127, 0, 0, 1, 0x01, 0xbb]));
+            clientSocket.end();
+          }
+        }
+      }
+    });
+    clientSocket.on('error', () => {});
+  });
+
+  try {
+    destroyProxyPools();
+    const proxyUrl = `socks5h://127.0.0.1:${socksProxy.port}`;
+    const label63 = 'a'.repeat(63);
+    // 4 labels of 63 + 3 dots = 255 bytes (RFC 1928 ATYP=0x03 max valid boundary)
+    const boundaryHost255 = `${label63}.${label63}.${label63}.${label63}`;
+    assert.equal(Buffer.byteLength(boundaryHost255, 'ascii'), 255);
+    // 256 bytes (wraps uint8 to 0) and 265 bytes (wraps uint8 to 9 === '127.0.0.1'.length) must both fail closed
+    const oversizedHost256 = `127.0.0.1.${'a'.repeat(63)}.${'b'.repeat(63)}.${'c'.repeat(63)}.${'d'.repeat(54)}`;
+    assert.equal(Buffer.byteLength(oversizedHost256, 'ascii'), 256);
+    const oversizedHost265 = `127.0.0.1.${label63}.${label63}.${label63}.${label63}`;
+    assert.equal(Buffer.byteLength(oversizedHost265, 'ascii'), 265);
+
+    for (const badHost of [oversizedHost256, oversizedHost265]) {
+      await assert.rejects(
+        () => httpsRequestThroughProxy(`https://${badHost}:443/ping`, proxyUrl, { keepAlive: false, timeoutMs: 3000 }),
+        /255|SOCKS5/
+      );
+      const oversizedProbe = await probeProxyConnectivity(proxyUrl, { targetHost: badHost, targetPort: 443, timeoutMs: 3000 });
+      assert.equal(oversizedProbe.ok, false);
+      assert.equal(oversizedProbe.reachable, true);
+      assert.equal(oversizedProbe.tunnelOk, false);
+      assert.match(oversizedProbe.error, /255|SOCKS5/);
+    }
+    assert.equal(connectStageChunks, 0, 'Oversized hostname must never emit a wrapped ATYP=0x03 frame');
+
+    const boundaryProbe = await probeProxyConnectivity(proxyUrl, { targetHost: boundaryHost255, targetPort: 443, timeoutMs: 3000 });
+    assert.equal(boundaryProbe.ok, true);
+    assert.equal(observedHost, boundaryHost255);
+
+    // Direct IDN hostname in probeProxyConnectivity converts cleanly to punycode ASCII
+    const idnProbe = await probeProxyConnectivity(proxyUrl, { targetHost: '例え.テスト', targetPort: 443, timeoutMs: 3000 });
+    assert.equal(idnProbe.ok, true);
+    assert.equal(observedHost, 'xn--r8jz45g.xn--zckzah');
+  } finally {
+    destroyProxyPools();
+    await socksProxy.close();
+  }
+});
