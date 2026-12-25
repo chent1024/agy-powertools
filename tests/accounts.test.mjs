@@ -323,6 +323,67 @@ test('QuickPopover portals the risk, add-account and switch-account dialogs and 
   assert.ok(ui.find(render(), 'agy-quick-popover'));
 });
 
+test('Restart button confirms first, warns about running turns and recovers from a stalled restart', async () => {
+  const accountsData = { activeId: 'first', accounts: [{ id: 'first', email: 'first@example.com', groups: [] }] };
+  const flush = () => new Promise(resolve => setImmediate(resolve));
+  for (const [renderName, buttonId] of [['renderQuickPopover', 'agy-quick-restart'], ['renderPage', 'agy-restart-antigravity']]) {
+    let available = true;
+    let running = false;
+    let calls = 0;
+    let restartImpl = async () => {};
+    const timers = [];
+    const ui = createPanelHarness(accountsData, {}, {
+      canRestartAntigravity: () => available,
+      isTurnRunning: () => running,
+      restartAntigravity: () => { calls += 1; return restartImpl(); },
+      setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; }
+    });
+    const render = () => ui[renderName]();
+    if (renderName === 'renderQuickPopover') {
+      ui.findAll(render(), n => typeof n.props?.onOpenChange === 'function')[0]?.props.onOpenChange(true);
+      if (!ui.find(render(), 'agy-quick-refresh')) ui.find(render(), 'agy-titlebar-quick-trigger').props.onClick();
+    }
+
+    const button = ui.find(render(), buttonId);
+    assert.ok(button, buttonId);
+    assert.equal(button.props['aria-label'], '重启 Antigravity');
+    available = false;
+    assert.equal(ui.find(render(), buttonId), null, `${buttonId} must be hidden when unsupported`);
+    available = true;
+
+    let focused = 0;
+    button.props.onClick({ currentTarget: { focus: () => { focused += 1; } } });
+    assert.ok(ui.find(render(), 'agy-restart-dialog'));
+    assert.equal(ui.find(render(), 'agy-restart-running-warning'), null);
+    ui.find(render(), 'agy-restart-cancel').props.onClick();
+    assert.equal(ui.find(render(), 'agy-restart-dialog'), null);
+    assert.equal(focused, 1);
+    assert.equal(calls, 0);
+
+    running = true;
+    ui.find(render(), buttonId).props.onClick();
+    assert.ok(ui.find(render(), 'agy-restart-running-warning'));
+    assert.match(ui.collectText(ui.find(render(), 'agy-restart-confirm')), /仍要重启/);
+
+    restartImpl = async () => { throw new Error('restart-denied'); };
+    ui.find(render(), 'agy-restart-confirm').props.onClick();
+    await flush();
+    assert.equal(calls, 1);
+    assert.match(ui.collectText(ui.find(render(), 'agy-restart-dialog')), /restart-denied/);
+    assert.equal(ui.find(render(), 'agy-restart-confirm').props.disabled, false);
+
+    restartImpl = async () => {};
+    ui.find(render(), 'agy-restart-confirm').props.onClick();
+    await flush();
+    assert.equal(calls, 2);
+    assert.equal(ui.find(render(), 'agy-restart-confirm').props.disabled, true);
+    assert.equal(ui.find(render(), 'agy-restart-cancel').props.disabled, true);
+    timers.findLast(timer => timer.ms === 15000).fn();
+    assert.match(ui.collectText(ui.find(render(), 'agy-restart-dialog')), /请手动完全退出/);
+    assert.equal(ui.find(render(), 'agy-restart-confirm').props.disabled, false);
+  }
+});
+
 function createPanelHarness(accountsData, opts = {}, hooks = {}) {
   const componentStates = new Map();
   const prevHookSignatures = new Map();
@@ -458,6 +519,8 @@ function createPanelHarness(accountsData, opts = {}, hooks = {}) {
     consumeExpandUpdateNotes: () => Boolean(hooks.expandUpdateNotes),
     consumeScrollToAbout: () => Boolean(hooks.scrollToAbout),
     openUpdateSettings: () => hooks.onOpenUpdateSettings?.(),
+    canRestartAntigravity: () => Boolean(hooks.canRestartAntigravity?.()),
+    restartAntigravity: () => hooks.restartAntigravity?.(),
     syncUpdateResult: res => hooks.onSyncUpdateResult?.(res),
     isTurnRunning: () => Boolean(hooks.isTurnRunning?.()),
     betaProviders: () => (typeof hooks.betaProviders === 'function' ? hooks.betaProviders() : hooks.betaProviders),
@@ -9429,6 +9492,37 @@ test('PR #433 audit edge cases: partial syncActive preserves enrichment, 5x->20x
     assert.equal(ui.collectText(reqAllPrivate).includes('other@example.com'), false);
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Issue #836: Settings renders the forced permission switch, saves it, resets it, and warns with full access', () => {
+  const defaults = { enabled: true, language: 'zh-CN', externalSubagents: false, externalWorkerTarget: '', externalPermission: 'read-only', externalForcePermission: false, externalAllowModelOverride: false };
+  const changes = [];
+  const ui = createPanelHarness(null, { ...defaults, externalSubagents: true, externalPermission: 'full-access' }, { defaults, onChange: patch => changes.push(patch) });
+  ui.find(ui.renderSettings(), 'agy-settings-cat-beta').props.onClick();
+  const sw = ui.find(ui.renderSettings(), 'agy-setting-externalForcePermission');
+  assert.equal(sw.props.checked, false);
+  assert.ok(ui.find(ui.renderSettings(), 'agy-setting-externalPermission-warning'));
+  sw.props.onCheckedChange(true);
+  assert.deepEqual({ ...changes.at(-1) }, { externalForcePermission: true });
+  const tree = ui.renderSettings();
+  assert.equal(ui.find(tree, 'agy-setting-externalForcePermission').props.checked, true);
+  assert.equal(ui.find(tree, 'agy-setting-externalPermission-warning'), null, 'the old note about explicit requests no longer applies');
+  const row = ui.find(tree, 'agy-setting-row-externalForcePermission');
+  assert.ok(ui.collectText(row).includes('始终使用上方权限'));
+  assert.ok(ui.collectText(row).includes('访问本机文件和网络并运行命令'));
+
+  ui.setOptions({ externalSubagents: false, externalPermission: 'read-only' });
+  changes.length = 0;
+  ui.find(ui.renderSettings(), 'agy-section-reset-beta-assist').props.onClick();
+  assert.deepEqual(changes.map(c => ({ ...c })), [{ externalForcePermission: false }]);
+
+  const panels = readFileSync(new URL('../lib/native-panels.js', import.meta.url), 'utf8');
+  const keys = [/forceLabel=text\('[^']+','([^']+)'\)/, /forceDesc=text\('[^']+','([^']+)'\)/].map(re => re.exec(panels)[1]).concat('Remove this local record');
+  for (const lang of SUPPORTED_LANGUAGES.filter(item => !['en', 'zh-CN', 'zh-TW'].includes(item))) for (const key of keys) {
+    const value = getLocalePack(lang).uiEntries[key];
+    assert.ok(value && value !== key, `${lang}: ${key}`);
+    assert.doesNotMatch(value, /[\u00b7\u2022\u2027\u30fb]/);
   }
 });
 

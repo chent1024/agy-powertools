@@ -2158,3 +2158,31 @@ test('#835 native host attaches local externalRuntimeBusy to state replies and d
   const idleState = await rpc('state', undefined, { conversationId, knownRev: busyState.stateRev });
   assert.equal(idleState.externalRuntimeBusy, undefined);
 });
+
+test('quota.removeSnapshot removes persisted offline record without touching history or other accounts, and guards unresolved SSH windows', async t => {
+  const { rpc } = await startHost(t, {
+    evaluateProbe: () => ({ result: { value: { isHub: true } } }),
+    options: { settings: { get: () => ({ enabled: true }) } }
+  });
+  const resetTimeMs = Date.now() + 86_400_000;
+  const groups = [{ displayName: 'Gemini', buckets: [{ bucketId: 'gemini-weekly', window: 'weekly', remainingFraction: 0.5, resetTimeMs }] }];
+  await rpc('quota.observe', undefined, { accountKey: 'offline@example.com', groups });
+  await rpc('quota.observe', undefined, { accountKey: 'keep@example.com', groups });
+  assert.deepEqual(Object.keys((await rpc('quota.history', undefined, {})).snapshots).sort(), ['keep@example.com', 'offline@example.com']);
+  const missing = await rpc('quota.removeSnapshot', undefined, { accountKey: 'nobody@example.com' });
+  assert.equal(missing.removed, false);
+  const removed = await rpc('quota.removeSnapshot', undefined, { accountKey: 'offline@example.com' });
+  assert.equal(removed.removed, true);
+  assert.deepEqual(Object.keys(removed.snapshots), ['keep@example.com']);
+  const after = await rpc('quota.history', undefined, {});
+  assert.deepEqual(Object.keys(after.snapshots), ['keep@example.com']);
+  assert.ok(after.history['offline@example.com']?.['gemini-weekly'], 'cycle burn history must be preserved');
+
+  // Unresolved SSH window rejects instead of mutating local snapshots
+  const sshHost = await startHost(t, {
+    evaluateProbe: () => ({ result: { value: { isHub: true, sshKind: 'ssh', sshHost: '' } } }),
+    options: { settings: { get: () => ({ enabled: true }) } }
+  });
+  const sshRes = await sshHost.rpc('quota.removeSnapshot', undefined, { accountKey: 'keep@example.com' });
+  assert.match(sshRes.error, /SSH/);
+});

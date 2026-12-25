@@ -387,6 +387,7 @@ test('Direct-API worker gates disabled setting, executes parallel read-only tool
       externalWorkerTarget: '',
       externalAllowModelOverride: false,
       externalPermission: 'read-only',
+      externalForcePermission: false,
       externalWorkerEffort: '',
       externalCodexEffort: '',
       externalClaudeEffort: '',
@@ -740,7 +741,7 @@ test('ask supports ignoreDisabled for tests, rejects CLI targets, and enforces 6
   }
 });
 
-test('scripts/external-agent-mcp.mjs exposes exact 3 clean Direct-API tools and enforces disabled state over stdio JSON-RPC', async () => {
+test('scripts/external-agent-mcp.mjs exposes exact 5 clean Direct-API tools and enforces disabled state over stdio JSON-RPC', async () => {
   const tmp = makeTempDir('agy-mcp-');
   try {
     writeFileSync(join(tmp.dir, 'settings.json'), JSON.stringify({
@@ -802,7 +803,13 @@ test('scripts/external-agent-mcp.mjs exposes exact 3 clean Direct-API tools and 
 
       const listToolsRes = await sendRpc({ jsonrpc: '2.0', id: 3, method: 'tools/list' });
       const toolNames = listToolsRes.result.tools.map(t => t.name);
-      assert.deepEqual(toolNames, ['external_list_workers', 'external_ask', 'external_worker_run', 'external_wait_workers']);
+      assert.deepEqual(toolNames, [
+        'external_list_workers',
+        'external_ask',
+        'external_worker_run',
+        'external_wait_workers',
+        'external_stop_worker'
+      ]);
       const listTool = listToolsRes.result.tools.find(t => t.name === 'external_list_workers');
       const askTool = listToolsRes.result.tools.find(t => t.name === 'external_ask');
       const runTool = listToolsRes.result.tools.find(t => t.name === 'external_worker_run');
@@ -1866,13 +1873,14 @@ test('scripts/external-agent-mcp.mjs real stdio JSON-RPC supports fast 1-call co
         params: { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'test', version: '1.0' } }
       });
 
-      // 1. Verify exact 4 tools
+      // 1. Verify exact 5 tools
       const listTools = await sendRpc({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
       assert.deepEqual(listTools.result.tools.map(t => t.name), [
         'external_list_workers',
         'external_ask',
         'external_worker_run',
-        'external_wait_workers'
+        'external_wait_workers',
+        'external_stop_worker'
       ]);
 
       // 2. Fast worker completes in 1 call before waitMs
@@ -2130,12 +2138,13 @@ test('createExternalAgentMcpServer handles timeout decoupling, request cancellat
   }), 'utf8');
 
   try {
-    // Verify exported TOOLS has exact 4 entries
+    // Verify exported TOOLS has exact 5 entries
     assert.deepEqual(EXTERNAL_MCP_TOOLS.map(t => t.name), [
       'external_list_workers',
       'external_ask',
       'external_worker_run',
-      'external_wait_workers'
+      'external_wait_workers',
+      'external_stop_worker'
     ]);
 
     // 1. Mock service tests: timeout defaults/clamping, detached signal, duplicate call coalescing, progress scoping, pruning
@@ -5271,4 +5280,72 @@ test('runCompanionWorker resume preserves prior contextWindow across zero-usage 
   assert.equal(okResumeRes.contextWindow.cacheHitPercent, 75);
   assert.equal(okResumeRes.contextWindow.maxTokens, 256000);
   assert.equal(okResumeRes.contextWindow.usedPercent, 25);
+});
+
+test('Forced permission applies configured tier on launch and resume, caps Direct API at workspace-exec, and lets panel choice win (#836)', async () => {
+  const tmp = makeTempDir('agy-ext-force-perm-');
+  try {
+    const dataDir = join(tmp.dir, 'data');
+    const ws = join(tmp.dir, 'ws');
+    mkdirSync(dataDir, { recursive: true });
+    mkdirSync(ws, { recursive: true });
+    const recordedExecCalls = [];
+    const settingsPath = join(dataDir, 'settings.json');
+    const baseSettings = {
+      enabled: true,
+      externalSubagents: true,
+      externalWorkerTarget: 'codex::gpt-test',
+      externalPermission: 'full-access',
+      externalForcePermission: false
+    };
+    writeFileSync(settingsPath, JSON.stringify(baseSettings), 'utf8');
+    const service = createExternalAgentService({
+      dataDir,
+      home: tmp.dir,
+      listCodexModelsFn: async () => ({ available: true, path: 'fake-codex', defaultModel: 'gpt-test', models: [] }),
+      runCodexExecFn: async opts => {
+        recordedExecCalls.push({ permission: opts.permission });
+        return { ok: true, text: 'ok', threadId: 'thread_force_1', durationMs: 10 };
+      },
+      providerStore: {
+        list: () => [{ id: 'p1', name: 'Direct', protocol: 'openai', baseUrl: 'https://api.example.com/v1', apiKey: 'sk-test', models: ['gpt-test'] }],
+        get: id => (id === 'p1' ? { id: 'p1', name: 'Direct', protocol: 'openai', baseUrl: 'https://api.example.com/v1', apiKey: 'sk-test', models: ['gpt-test'] } : null),
+        resolveModel: ref => ({ ok: true, provider: { id: 'p1', name: 'Direct', protocol: 'openai' }, protocol: 'openai', baseUrl: 'https://api.example.com/v1', apiKey: 'sk-test', model: String(ref || '').split('::')[1] }),
+        resolveModelAsync: async ref => ({ ok: true, provider: { id: 'p1', name: 'Direct', protocol: 'openai' }, protocol: 'openai', baseUrl: 'https://api.example.com/v1', apiKey: 'sk-test', model: String(ref || '').split('::')[1] })
+      },
+      completeAgentTurnFn: async () => ({ text: 'Done', toolCalls: [], stopReason: 'stop' })
+    });
+
+    assert.equal((await service.listWorkers()).configured.permissionLocked, false);
+    const initial = await service.runWorker({ prompt: 'init', cwd: ws, permission: 'read-only' });
+    assert.equal(initial.effectivePermission, 'read-only');
+
+    for (const configured of ['full-access', 'workspace-write', 'read-only']) {
+      writeFileSync(settingsPath, JSON.stringify({ ...baseSettings, externalPermission: configured, externalForcePermission: true }), 'utf8');
+      assert.equal((await service.listWorkers()).configured.permissionLocked, true);
+      const r1 = await service.runWorker({ prompt: 'work', cwd: ws, permission: 'read-only' });
+      assert.equal(r1.effectivePermission, configured);
+      assert.equal(recordedExecCalls.at(-1).permission, configured);
+      const r2 = await service.continueWorker({ sessionId: initial.sessionId, prompt: 'follow', cwd: ws, permission: 'read-only' });
+      assert.equal(r2.effectivePermission, configured);
+      const picked = await service.continueWorker({ sessionId: initial.sessionId, prompt: 'panel', cwd: ws, permission: 'read-only', permissionFromUser: true });
+      assert.equal(picked.effectivePermission, 'read-only');
+      const above = await service.continueWorker({ sessionId: initial.sessionId, prompt: 'panel-high', cwd: ws, permission: 'full-access', permissionFromUser: true });
+      assert.equal(above.effectivePermission, configured);
+    }
+
+    // Direct-API worker caps forced full-access at workspace-exec
+    writeFileSync(settingsPath, JSON.stringify({
+      enabled: true,
+      externalSubagents: true,
+      externalWorkerTarget: 'p1::gpt-test',
+      externalPermission: 'full-access',
+      externalForcePermission: true
+    }), 'utf8');
+    const apiRun = await service.runWorker({ prompt: 'api work', cwd: ws, permission: 'read-only', enableProviderWebSearch: false });
+    assert.equal(apiRun.ok, true, apiRun.error);
+    assert.equal(apiRun.effectivePermission, 'workspace-exec');
+  } finally {
+    tmp.clean();
+  }
 });

@@ -612,3 +612,22 @@ test('weekly quota cycleStartMs ignores small same-cycle resetTimeMs drift witho
   assert.equal(afterRebound.cycleStartMs, nominalStart + 2 * DAY + 10 * MINUTE);
   assert.equal(afterRebound.observedRequests, 1);
 });
+
+test('removing an offline quota record is saved, keeps other accounts, and the record returns on the next reading (#842)', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-quota-remove-snapshot-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const groups = [{ displayName: 'Gemini Models', buckets: [{ bucketId: 'gemini-weekly', window: 'weekly', remainingFraction: 0.5, resetTimeMs: BASE + 86_400_000 }] }];
+  const tracker = createQuotaTracker(dir);
+  tracker.recordSnapshot('old@example.com', groups, BASE);
+  tracker.recordSnapshot('keep@example.com', groups, BASE);
+  assert.equal(tracker.removeSnapshot('missing@example.com'), false);
+  assert.equal(tracker.removeSnapshot(undefined), false);
+  assert.equal(tracker.removeSnapshot('__proto__'), false);
+  assert.equal(tracker.removeSnapshot(' OLD@example.com '), true);
+  assert.deepEqual(Object.keys(tracker.snapshots(BASE)), ['keep@example.com']);
+
+  const reopened = createQuotaTracker(dir);
+  assert.deepEqual(Object.keys(reopened.snapshots(BASE)), ['keep@example.com']);
+  reopened.recordSnapshot('old@example.com', groups, BASE + 1000);
+  assert.deepEqual(Object.keys(createQuotaTracker(dir).snapshots(BASE)).sort(), ['keep@example.com', 'old@example.com']);
+});

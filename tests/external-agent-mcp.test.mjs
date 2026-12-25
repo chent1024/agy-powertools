@@ -2,13 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createExternalAgentService } from '../lib/external-agent.mjs';
-import { createOrUpdateBatch, readBatch, reconcileDeadWorkerBatches } from '../lib/external-wakeup.mjs';
+import { createOrUpdateBatch, evaluateBatchWakeup, readBatch, reconcileDeadWorkerBatches, recordOwnerClaim } from '../lib/external-wakeup.mjs';
 import { createExternalAgentMcpServer } from '../scripts/external-agent-mcp.mjs';
 
 function isolatedChildEnv(dataDir) {
@@ -519,4 +519,185 @@ test('MCP waitOnly reports the dead second run without using the first run resul
   assert.match(result.error, /host process exited/);
   assert.doesNotMatch(waitRes.content[0].text, /First run output/);
   assert.equal(service.getSessionDetail({ sessionId }).session.runId, 'run_completed_first');
+});
+
+test('external_stop_worker: schema, sessionId validation, real abort of a hanging worker, and idempotent repeat', { timeout: 30_000 }, async t => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'agy-mcp-stop-'));
+  const cwd = join(dataDir, 'ws');
+  mkdirSync(cwd, { recursive: true });
+  t.after(() => rmSync(dataDir, { recursive: true, force: true }));
+  writeFileSync(join(dataDir, 'settings.json'), JSON.stringify({
+    enabled: true,
+    externalSubagents: true,
+    externalWorkerTarget: 'p1::gpt-test',
+    externalPermission: 'workspace-write'
+  }));
+  writeFileSync(join(dataDir, 'ai-providers.json'), JSON.stringify({
+    providers: [{ id: 'p1', name: 'Direct', protocol: 'openai', baseUrl: 'https://api.example.com/v1', apiKey: 'sk-test', models: ['gpt-test'] }]
+  }));
+
+  const providerStore = {
+    list: () => [{ id: 'p1', name: 'Direct', protocol: 'openai', baseUrl: 'https://api.example.com/v1', apiKey: 'sk-test', models: ['gpt-test'] }],
+    get: id => (id === 'p1' ? { id: 'p1', name: 'Direct', protocol: 'openai', baseUrl: 'https://api.example.com/v1', apiKey: 'sk-test', models: ['gpt-test'] } : null),
+    resolveModel: ref => ({
+      ok: true,
+      provider: { id: 'p1', name: 'Direct', protocol: 'openai' },
+      protocol: 'openai',
+      baseUrl: 'https://api.example.com/v1',
+      apiKey: 'sk-test',
+      model: String(ref || '').split('::')[1]
+    }),
+    resolveModelAsync: async ref => providerStore.resolveModel(ref)
+  };
+
+  let observedSignal = null;
+  let turnStarted = 0;
+  const service = createExternalAgentService({
+    dataDir,
+    providerStore,
+    listCodexModelsFn: async () => ({ available: false, path: '', defaultModel: '', models: [] }),
+    completeAgentTurnFn: async ({ messages, signal }) => {
+      turnStarted += 1;
+      observedSignal = signal;
+      if (String(messages?.[0]?.content || '') !== 'HANG_FOREVER') {
+        return { ok: true, text: 'Quick task done.', thinking: '', toolCalls: [], usage: { inputTokens: 10, outputTokens: 5 } };
+      }
+      return await new Promise((resolveTurn, rejectTurn) => {
+        const keepAlive = setTimeout(() => {
+          resolveTurn({ ok: true, text: 'Hanging fallback', thinking: '', toolCalls: [] });
+        }, 20_000);
+        const onAbort = () => {
+          clearTimeout(keepAlive);
+          const err = new Error('Aborted by user');
+          err.name = 'AbortError';
+          err.code = 'ABORT_ERR';
+          rejectTurn(err);
+        };
+        if (signal?.aborted) { onAbort(); return; }
+        signal?.addEventListener('abort', onAbort, { once: true });
+      });
+    }
+  });
+
+  const env = { ANTIGRAVITY_CONVERSATION_ID: 'conv-stop-owner' };
+  const mcp = createExternalAgentMcpServer({ service, dataDir, env });
+  t.after(async () => { await mcp.shutdown({ abortActive: true, graceMs: 0, settleTimeoutMs: 500 }); });
+
+  const callTool = async (name, args) => {
+    const res = await mcp.handleToolCall({ name, arguments: args });
+    return { isError: res.isError, payload: JSON.parse(res.content[0].text) };
+  };
+
+  const stopTool = mcp.tools.find(item => item.name === 'external_stop_worker');
+  assert.ok(stopTool, 'external_stop_worker must be exported in TOOLS');
+  assert.deepEqual(stopTool.inputSchema.required, ['sessionId']);
+  assert.equal(stopTool.inputSchema.additionalProperties, false);
+
+  assert.equal((await callTool('external_stop_worker', {})).payload.code, 'invalid-session-id');
+  assert.equal((await callTool('external_stop_worker', { sessionId: 'bad id!!/../x' })).payload.code, 'invalid-session-id');
+  const unknown = await callTool('external_stop_worker', { sessionId: 'ext_not_a_real_session' });
+  assert.equal(unknown.isError, false);
+  assert.equal(unknown.payload.aborted, false);
+  assert.equal(unknown.payload.status, 'not-running');
+
+  const launch = await callTool('external_worker_run', { prompt: 'HANG_FOREVER', cwd, role: 'Hanging Worker', async: true });
+  assert.equal(launch.payload.stillRunning, true);
+  const sessionId = launch.payload.sessionId;
+  assert.equal(turnStarted, 1);
+
+  const other = createExternalAgentMcpServer({ service, dataDir, env: { ANTIGRAVITY_CONVERSATION_ID: 'conv-stop-other' } });
+  const attempted = await other.handleToolCall({ name: 'external_stop_worker', arguments: { sessionId }, _meta: { conversationId: 'conv-stop-owner' } });
+  assert.equal(JSON.parse(attempted.content[0].text).status, 'not-running');
+  assert.equal(observedSignal.aborted, false);
+
+  const stop = await callTool('external_stop_worker', { sessionId, reason: 'no longer needed' });
+  assert.equal(stop.isError, false, stop.payload.error);
+  assert.equal(stop.payload.aborted, true);
+  assert.equal(stop.payload.status, 'aborted');
+  assert.equal(stop.payload.reason, 'no longer needed');
+  assert.equal(observedSignal?.aborted, true);
+
+  const stopAgain = await callTool('external_stop_worker', { sessionId });
+  assert.equal(stopAgain.payload.ok, true);
+  assert.equal(stopAgain.payload.aborted, false);
+  assert.equal(stopAgain.payload.status, 'aborted');
+
+  const cross = await callTool('external_worker_run', { prompt: 'HANG_FOREVER', cwd, async: true });
+  const crossSessionId = cross.payload.sessionId;
+  const reader = createExternalAgentService({ dataDir });
+  assert.equal(reader.abortWorker({ sessionId: crossSessionId, expectedRunId: 'run_previous', ownerConversationId: 'conv-stop-owner' }).signaled, false);
+  const crossMcp = createExternalAgentMcpServer({ service: reader, dataDir, env });
+  const crossStop = await crossMcp.handleToolCall({ name: 'external_stop_worker', arguments: { sessionId: crossSessionId } });
+  assert.equal(JSON.parse(crossStop.content[0].text).aborted, true);
+  assert.deepEqual(readdirSync(join(dataDir, 'external-workers', 'abort')), []);
+});
+
+test('external_stop_worker acknowledges only the stopped member and verifies PreToolUse claims by sessionId', { timeout: 20_000 }, async t => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'agy-mcp-stop-wake-'));
+  t.after(() => rmSync(dataDir, { recursive: true, force: true }));
+  writeFileSync(join(dataDir, 'settings.json'), JSON.stringify({ enabled: true, externalSubagents: true }));
+
+  const soloSid = 'ext_stop_solo';
+  const peerSid = 'ext_stop_peer';
+  const pending = new Map();
+  const live = new Map();
+  const service = {
+    allocateSessionId: () => soloSid,
+    listWorkers: async () => ({ ok: true, enabled: true, activeWorkers: [], recentWorkers: [] }),
+    getWorkerStatus: ({ sessionId } = {}) => (sessionId === peerSid
+      ? { ok: true, found: true, worker: { sessionId, runId: 'run_stop_peer', status: 'running', phase: 'running', role: 'Peer' } }
+      : { ok: true, found: live.has(sessionId), worker: live.get(sessionId) }),
+    getSessionDetail: () => ({ ok: false }),
+    runWorker({ initialSessionId, parentConversationId, onProgress }) {
+      const runId = 'run_stop_solo';
+      live.set(initialSessionId, { sessionId: initialSessionId, runId, parentConversationId, status: 'running' });
+      onProgress({ runId });
+      return new Promise(resolveJob => {
+        pending.set(initialSessionId, () => resolveJob({ ok: false, status: 'aborted', sessionId: initialSessionId, code: 'ABORT_ERR', error: 'Aborted by user' }));
+      });
+    },
+    abortWorker({ sessionId, expectedRunId, ownerConversationId }) {
+      const worker = live.get(sessionId);
+      assert.equal(expectedRunId, worker.runId);
+      assert.equal(ownerConversationId, worker.parentConversationId);
+      const release = pending.get(sessionId);
+      if (!release) return { ok: true, sessionId, signaled: false, inProcess: false };
+      pending.delete(sessionId);
+      worker.status = 'aborted';
+      release();
+      return { ok: true, sessionId, signaled: true, inProcess: true };
+    }
+  };
+
+  const mcp = createExternalAgentMcpServer({ service, dataDir, env: {} });
+  recordOwnerClaim({ dataDir, toolName: 'external_worker_run', prompt: 'WORKER_TO_STOP', conversationId: 'conv-stop-owner' });
+  const launch = JSON.parse((await mcp.handleToolCall({ name: 'external_worker_run', arguments: { prompt: 'WORKER_TO_STOP', cwd: dataDir, role: 'Solo', async: true, notifyOnComplete: false } })).content[0].text);
+  const runId = launch.runId || '';
+  createOrUpdateBatch({ dataDir, batchId: 'batch_stop_solo', members: [{ sessionId: soloSid, runId, role: 'Solo' }], until: 'all', ownerConversationId: 'conv-stop-owner', ownerVerified: true, notifyOnComplete: true });
+  createOrUpdateBatch({ dataDir, batchId: 'batch_stop_multi', members: [{ sessionId: soloSid, runId, role: 'Solo' }, { sessionId: peerSid, runId: 'run_stop_peer', role: 'Peer' }], until: 'all', ownerConversationId: 'conv-stop-owner', ownerVerified: true, notifyOnComplete: true });
+
+  recordOwnerClaim({ dataDir, toolName: 'external_stop_worker', toolCallId: 'tc_stop_owner', sessionId: soloSid, conversationId: 'conv-stop-owner' });
+  const wrongCall = JSON.parse((await mcp.handleToolCall({ name: 'external_stop_worker', arguments: { sessionId: soloSid }, _meta: { toolCallId: 'tc_other' } })).content[0].text);
+  assert.equal(wrongCall.code, 'worker-owner-unverified');
+
+  // Missing _meta.toolCallId must NOT consume a claim carrying a non-empty toolCallId
+  const missingCallId = JSON.parse((await mcp.handleToolCall({ name: 'external_stop_worker', arguments: { sessionId: soloSid } })).content[0].text);
+  assert.equal(missingCallId.code, 'worker-owner-unverified');
+
+  const okStop = JSON.parse((await mcp.handleToolCall({ name: 'external_stop_worker', arguments: { sessionId: soloSid, reason: 'cancelled' }, _meta: { toolCallId: 'tc_stop_owner' } })).content[0].text);
+  assert.equal(okStop.aborted, true);
+  assert.equal(readBatch({ dataDir, batchId: 'batch_stop_solo' }).state, 'acked');
+  assert.equal(readBatch({ dataDir, batchId: 'batch_stop_multi' }).state, 'armed');
+  assert.deepEqual(readBatch({ dataDir, batchId: 'batch_stop_multi' }).ackedSessionIds, [soloSid]);
+  assert.equal(evaluateBatchWakeup({ dataDir, batchId: 'batch_stop_solo', memberStatuses: { [soloSid]: { status: 'aborted', runId } } }).shouldDispatch, false);
+
+  // When neither hook nor MCP provides a toolCallId, a unique sessionId-only claim still verifies
+  const peerSid2 = 'ext_stop_peer_single';
+  live.set(peerSid2, { sessionId: peerSid2, runId: 'run_peer_2', parentConversationId: 'conv-stop-owner', status: 'running' });
+  pending.set(peerSid2, () => {});
+  recordOwnerClaim({ dataDir, toolName: 'external_stop_worker', sessionId: peerSid2, conversationId: 'conv-stop-owner' });
+  const hookNoCallIdStop = JSON.parse((await mcp.handleToolCall({ name: 'external_stop_worker', arguments: { sessionId: peerSid2 } })).content[0].text);
+  assert.equal(hookNoCallIdStop.aborted, true);
+  assert.equal(hookNoCallIdStop.status, 'aborted');
+  await mcp.shutdown({ abortActive: true, graceMs: 0, settleTimeoutMs: 500 });
 });

@@ -10055,7 +10055,7 @@ test('v2.18.0 native-host RPCs wire 4-protocol providers and full External Subag
     const workerSendFast = await rpc('external.workers.send', { sessionId: 'sub_1', prompt: 'quick check', permission: 'workspace-write' });
     assert.equal(workerSendFast.ok, true);
     assert.equal(workerSendFast.started, true);
-    assert.deepEqual(extCalls.at(-1).opts, { sessionId: 'sub_1', prompt: 'quick check', permission: 'workspace-write' });
+    assert.deepEqual(extCalls.at(-1).opts, { sessionId: 'sub_1', prompt: 'quick check', permission: 'workspace-write', permissionFromUser: true });
     const workerSendLong = await rpc('external.workers.send', { sessionId: 'sub_1', prompt: 'long-turn' });
     assert.equal(workerSendLong.ok, true);
     assert.equal(workerSendLong.started, true);
@@ -19406,6 +19406,21 @@ test('Issue #427: reveal prefers electronNative.revealInFilePicker on local wind
   assert.equal(hostCalls.filter(c => c.method === 'file.revealUri').length, revealUriCountBeforeSsh);
   assert.equal(hostCalls.filter(c => c.method === 'file.reveal').length, hostRevealsBeforeMissing + 1);
   delete p.context.sshRemote;
+
+  // Restart is only available in local windows that expose relaunchApp (over SSH it would restart the remote server).
+  let relaunches = 0;
+  assert.equal(env.canRestartAntigravity(), false, 'older clients without relaunchApp must hide the restart button');
+  await assert.rejects(env.restartAntigravity());
+  p.context.electronNative.relaunchApp = async () => { relaunches += 1; };
+  assert.equal(env.canRestartAntigravity(), true);
+  p.context.sshRemote = { kind: 'ssh' };
+  assert.equal(env.canRestartAntigravity(), false);
+  await assert.rejects(env.restartAntigravity());
+  assert.equal(relaunches, 0);
+  delete p.context.sshRemote;
+  await env.restartAntigravity();
+  assert.equal(relaunches, 1);
+  delete p.context.electronNative.relaunchApp;
 
   // 5. Windows direct launcher reveal prefers file.revealUri -> revealInFilePicker, falls back to launcher.windowsDirectReveal on error
   await env.refreshWindowsDirectLauncher();

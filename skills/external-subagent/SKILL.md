@@ -18,7 +18,7 @@ Use this skill to delegate local-codebase subtasks or second-opinion reviews dir
 
 ## 2. Available MCP Tools (`agy-powertools_external`)
 
-Call these 4 tools directly with `call_mcp_tool`:
+Call these 5 tools directly with `call_mcp_tool`:
 
 1. `external_list_workers`
    - Checks whether external subagents are enabled (`enabled: true/false`), inspects the user's configured default target, effort, model-override lock (`configured.allowModelOverride`), permission ceiling, and native reactive `wakeupCapability` (`enabled`, `nativePushAvailable`, `via`, `sidecarAvailable`, `preToolHookConfigured`), reports local OpenAI Codex availability plus its dynamic `codex.models` catalog (with exact case-sensitive slugs and per-model `supportedReasoningEfforts`), reports local Claude Code availability on demand (`includeClaudeCatalog: true` or when a `claude::*` target is configured), lists Direct-API providers, and returns live `activeWorkers` (with `runId` and `stillRunning: true`) and `recentWorkers` (with context window occupancy and output speed telemetry).
@@ -34,6 +34,12 @@ Call these 4 tools directly with `call_mcp_tool`:
    - Await or inspect a batch of one or more background workers and arm a single coalesced native Antigravity reactive wakeup when members are still running.
    - Arguments: optional `batchId`, optional `members: [{ sessionId, runId? }]`, optional `until` (`"all"` default, or `"any"`), optional `waitMs` (default `0` to inspect and arm immediately; positive values clamped to `50..150000` for bounded synchronous wait), and optional `notifyOnComplete` (defaults to `true`).
    - Returns `{ ok, batchId, until, ready, pendingCount, completedCount, results, pending, missing, wakeArmed, wakeMode, wakeFallbackReason, message }`.
+5. `external_stop_worker`
+   - Aborts a running background worker programmatically instead of asking the user to press Stop in the Powertools UI.
+   - Arguments: `sessionId` (required), plus optional `reason` (short, echoed back in the response).
+   - Requires external subagents to be enabled and the current conversation to be verified by the host environment or a pre-tool hook claim (matching the host's tool call ID when present; a call without a tool call ID cannot consume a claim carrying one). It can stop a worker from that conversation across MCP processes or the sidecar. Workers without a verified conversation can be stopped in the Powertools UI.
+   - Returns `{ ok: true, sessionId, aborted, status, reason?, stillRunning?, message }`.
+   - A repeated stop returns `aborted: false` and the current status. A session outside the calling conversation returns `not-running`. A successful stop acknowledges the targeted run in the calling conversation's wakeup batches. Batches with other pending members stay armed.
 
 ## 3. Target Formats and Exact Model Slugs
 
@@ -75,9 +81,11 @@ Antigravity enforces a hard 3-minute (`180s`) deadline per MCP tool call. Extern
   3. If `ready: false` and `wakeArmed: true`, **end your turn immediately**.
   4. When the `<SYSTEM_MESSAGE>` arrives, call `external_wait_workers({ batchId })` once to collect every worker's full output.
 - **Follow-up on a finished session**: call `external_worker_run({ sessionId, prompt, cwd })` with a new prompt and the absolute workspace path. Direct-API replays persisted messages. Native Codex runs `codex exec resume` on the stored thread ID. Native Claude Code runs `claude --resume` on the stored session ID.
+- **Stopping a running worker**. Call `external_stop_worker({ sessionId, reason })` when the user asks to cancel a worker. If the MCP caller cannot verify the conversation, use Stop in the Powertools UI. Wait for shutdown before resuming the worker with new instructions.
 
 ## 6. Permission Ceiling and Disabled State
 
 - External subagents run only when enabled in Powertools Settings (`externalSubagents: true`). When turned off, `external_ask` and `external_worker_run` return `{ ok: false, code: "disabled", error: "Powertools external subagents are disabled in Settings." }`.
-- Request the minimum permission needed. A local Codex or Claude Code worker starts with `full-access` only if Settings allows it and the call explicitly requests `permission: "full-access"`. With that ceiling, omitted permission defaults to `workspace-write`. Codex uses `danger-full-access` and Claude Code uses `--dangerously-skip-permissions` only for explicitly granted full access; both apply the current ceiling on resume, and Claude Code downgrades omitted resume permission from `full-access` to `workspace-write`. Direct API workers reject `full-access`.
+- When `configured.permissionLocked` is `true`, the user has turned on "Always use the permission above": every worker runs with the tier set in Settings (Direct API workers use at most `workspace-exec`), and any `permission` argument is ignored. State any read-only expectation in the prompt instead.
+- Otherwise, request the minimum permission needed. A local Codex or Claude Code worker starts with `full-access` only if Settings allows it and the call explicitly requests `permission: "full-access"`. With that ceiling, omitted permission defaults to `workspace-write`. Codex uses `danger-full-access` and Claude Code uses `--dangerously-skip-permissions` only for explicitly granted full access; both apply the current ceiling on resume, and Claude Code downgrades omitted resume permission from `full-access` to `workspace-write`. Direct API workers reject `full-access`.
 - Pass `parentConversationId` when you know the owning Antigravity conversation ID for UI attribution, especially if several conversations are running in the same workspace. Native reactive wakeup always requires host-verified ownership via the `PreToolUse` hook or `ANTIGRAVITY_CONVERSATION_ID` and never guesses across chats.

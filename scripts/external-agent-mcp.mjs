@@ -15,6 +15,7 @@ import {
   MAX_WORKER_TIMEOUT_MS,
   normalizeConversationId,
   parseExternalTarget,
+  readExternalSubagentSettings,
   resolveParentConversationId
 } from '../lib/external-agent.mjs';
 import {
@@ -42,6 +43,9 @@ export const DEFAULT_WAIT_MS = 120_000;
 export const MIN_WAIT_MS = 50;
 export const MAX_WAIT_MS = 150_000;
 export const MAX_FINISHED_BACKGROUND_JOBS = 64;
+export const STOP_WORKER_SETTLE_TIMEOUT_MS = 2_000;
+const STOP_WORKER_POLL_MS = 25;
+const MAX_STOP_REASON_CHARS = 200;
 
 const STILL_RUNNING_MESSAGE = 'Worker is still running in the background. Call external_worker_run({ sessionId, waitOnly: true }) to continue waiting without restarting.';
 const LIST_WORKERS_WAIT_HINT = 'Active workers continue running in the background across MCP calls. Call external_wait_workers({ members, until: "all", waitMs: 0 }) to await a batch with coalesced native wakeup, or external_worker_run({ sessionId, waitOnly: true }) to continue waiting for any active worker without restarting it.';
@@ -89,7 +93,7 @@ export const SERVER_INFO = {
 export const TOOLS = [
   {
     name: 'external_list_workers',
-    description: 'Inspect whether Powertools external subagents (子智能体 (Powertools)) are enabled in Settings, view the user configured default target, effort, allowModelOverride lock state, permission ceiling, and native reactive wakeupCapability, inspect local OpenAI Codex and on-demand Claude Code CLI availability and model catalogs, list Direct-API providers, and check active/recent subagent sessions. When allowModelOverride is false (default), omit target and reasoningEffort on external_ask / external_worker_run because configured settings are locked. Active workers include stillRunning: true and can be awaited with external_wait_workers or external_worker_run({ sessionId, waitOnly: true }).',
+    description: 'Inspect whether Powertools external subagents (子智能体 (Powertools)) are enabled in Settings, view the user configured default target, effort, allowModelOverride lock state, permission ceiling and permissionLocked state, and native reactive wakeupCapability, inspect local OpenAI Codex and on-demand Claude Code CLI availability and model catalogs, list Direct-API providers, and check active/recent subagent sessions. When allowModelOverride is false (default), omit target and reasoningEffort on external_ask / external_worker_run because configured settings are locked. Active workers include stillRunning: true and can be awaited with external_wait_workers or external_worker_run({ sessionId, waitOnly: true }).',
     inputSchema: {
       type: 'object',
       properties: {
@@ -198,7 +202,7 @@ export const TOOLS = [
         permission: {
           type: 'string',
           enum: ['read-only', 'workspace-write', 'workspace-exec', 'full-access'],
-          description: 'Requested permission tier, capped by user settings. Full access requires an explicit request and a full-access ceiling, and is available only for local Codex and Claude Code.'
+          description: 'Requested permission tier, capped by user settings. Full access requires an explicit request and a full-access ceiling, and is available only for local Codex and Claude Code. Ignored when external_list_workers reports configured.permissionLocked: true; the tier set in Settings then always applies.'
         },
         reasoningEffort: {
           type: 'string',
@@ -305,6 +309,25 @@ export const TOOLS = [
           description: 'When true (default), arm native Antigravity reactive wakeup when members are still pending.'
         }
       },
+      additionalProperties: false
+    }
+  },
+  {
+    name: 'external_stop_worker',
+    description: 'Stop a running external worker by sessionId in the current verified conversation. A completed, aborted, or unknown worker is an idempotent no-op. Returns the actual status after briefly waiting for shutdown.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        sessionId: {
+          type: 'string',
+          description: 'Session ID of the external worker to stop, as returned by external_worker_run or external_list_workers.'
+        },
+        reason: {
+          type: 'string',
+          description: 'Optional short reason for stopping the worker, echoed back in the response.'
+        }
+      },
+      required: ['sessionId'],
       additionalProperties: false
     }
   }
@@ -1333,6 +1356,88 @@ export function createExternalAgentMcpServer({
     };
   }
 
+  async function handleStopWorker(args, { signal, meta }) {
+    const sessionId = normalizeSafeSessionId(args.sessionId);
+    if (sessionId.length < 4) {
+      return { ok: false, code: 'invalid-session-id', error: 'sessionId must be 4 to 128 letters, digits, dashes, or underscores, starting with a letter or digit' };
+    }
+    const settings = readExternalSubagentSettings(dataDir);
+    if (!settings.enabled || !settings.externalSubagents) {
+      return { ok: false, code: 'disabled', error: 'Powertools external subagents are disabled in Settings.' };
+    }
+
+    const owner = normalizeConversationId(env.ANTIGRAVITY_CONVERSATION_ID) || resolveVerifiedWakeOwner({
+      dataDir,
+      toolName: 'external_stop_worker',
+      toolCallId: meta?.toolCallId ?? meta?.tool_call_id,
+      sessionId,
+      env,
+      now
+    }).conversationId;
+    if (!owner) {
+      return { ok: false, code: 'worker-owner-unverified', error: 'This conversation could not be verified. Use Stop in the Powertools UI.' };
+    }
+
+    const reason = typeof args.reason === 'string'
+      ? args.reason.replace(/[\r\n\x00-\x1f\x7f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, MAX_STOP_REASON_CHARS)
+      : '';
+    const reasonField = reason ? { reason } : {};
+    const getWorker = () => {
+      const worker = readLiveWorker(sessionId) || readDiskDetail(sessionId);
+      if (worker?.sessionId !== sessionId || normalizeConversationId(worker.parentConversationId) !== owner) return null;
+      return worker;
+    };
+    const worker = getWorker();
+    const runId = normalizeSafeSessionId(worker?.runId);
+    const noOp = (status = 'not-running') => ({
+      ok: true,
+      sessionId,
+      aborted: false,
+      status,
+      ...reasonField
+    });
+    if (worker?.status !== 'running') return noOp(worker?.status);
+    if (!runId) {
+      return { ok: false, code: 'worker-run-unverified', error: 'This worker run could not be verified. Use Stop in the Powertools UI.' };
+    }
+    if (signal?.aborted) return { ok: false, code: 'ABORT_ERR', error: 'Stop request cancelled' };
+    if (typeof service.abortWorker !== 'function') {
+      return { ok: false, code: 'abort-unsupported', error: 'This external agent service does not support aborting workers' };
+    }
+
+    const result = service.abortWorker({ sessionId, expectedRunId: runId, ownerConversationId: owner });
+    if (!result?.ok) {
+      return { ok: false, code: result?.code || 'abort-failed', error: result?.error || 'Could not signal the worker' };
+    }
+    const statusForRun = () => {
+      const current = getWorker();
+      return current?.runId === runId ? current.status : 'not-running';
+    };
+    if (!result.signaled) return noOp(result.status || statusForRun());
+
+    try {
+      markBatchAcked({ dataDir, sessionId, runId, ownerConversationId: owner, now });
+    } catch {}
+
+    const deadline = performance.now() + STOP_WORKER_SETTLE_TIMEOUT_MS;
+    let status = statusForRun();
+    while (status === 'running' && !signal?.aborted && performance.now() < deadline) {
+      await sleepWithAbort(STOP_WORKER_POLL_MS, signal);
+      status = statusForRun();
+    }
+    return {
+      ok: true,
+      sessionId,
+      aborted: true,
+      status,
+      ...reasonField,
+      ...(status === 'running' ? { stillRunning: true } : {}),
+      message: status === 'running'
+        ? 'Abort was signalled. Use external_worker_run with waitOnly to wait for shutdown.'
+        : `Worker status after signalling abort: ${status}.`
+    };
+  }
+
   async function handleExternalWorkerRun(args, { signal, onProgress, meta = null }) {
     const waitOnly = args.waitOnly === true;
     const waitMs = normalizeWaitMs(args.waitMs, args.async === true);
@@ -1729,6 +1834,8 @@ export function createExternalAgentMcpServer({
         });
       } else if (name === 'external_wait_workers') {
         payload = await handleExternalWaitWorkers(args, { signal });
+      } else if (name === 'external_stop_worker') {
+        payload = await handleStopWorker(args, { signal, meta: params?._meta });
       } else {
         return {
           isError: true,
