@@ -1,3 +1,4 @@
+import { composerPathToFileUri } from '../lib/native-composer-drop.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto, { createHash } from 'node:crypto';
@@ -1237,7 +1238,7 @@ test('native preview bounds spreadsheet rendering, debounces search, and manages
   assert.equal(ctx.__agyLoadOfficeVendor, undefined);
 });
 
-test('native preview mounts fallback body without split container, rejects multi-split/subbar, and dispatches openNativeTabOrSync object payloads', () => {
+test('native preview mounts fallback body without split container, rejects multi-split/subbar, and dispatches openNativeTabOrSync object payloads', async () => {
   const code = readFileSync('lib/native-office-preview.js', 'utf8');
   const head = createMockElement('head');
   const body = createMockElement('body');
@@ -1360,6 +1361,23 @@ test('native preview mounts fallback body without split container, rejects multi
     source: { isConnected: false, click() { staleClicks++; }, closest: () => null }
   }), false);
   assert.equal(staleClicks, 0);
+
+  // Issue #829: say why a file outside the project cannot be previewed instead of a generic failure.
+  const findView = node => node?._view?.props?.initialUri ? node._view : (node?.children || []).map(findView).find(Boolean);
+  const view = findView(mountedHost);
+  assert.ok(view);
+  const shownErrorFor = async error => {
+    const shown = [];
+    let effects = 0;
+    ctx.React.useState = init => [typeof init === 'function' ? init() : init, value => { if (typeof value === 'string' && value) shown.push(value); }];
+    ctx.React.useEffect = effect => { if (++effects <= 2) effect(); };
+    view.type({ ...view.props, getCtx: () => ({ text: (_, en) => en, request: async () => { throw error; } }) });
+    await new Promise(resolve => setImmediate(resolve));
+    return shown;
+  };
+  assert.deepEqual(await shownErrorFor(Object.assign(Error('x'), { code: 'OFFICE_WORKSPACE' })),
+    ['This file is outside the current project folder and cannot be previewed']);
+  assert.deepEqual(await shownErrorFor(Error('broken file')), ['Failed to load document']);
 
   api.dispose();
 });
@@ -1563,6 +1581,22 @@ test('native host scopes Office RPCs and re-probes local-only access after rende
       });
       return lastReply;
     };
+
+    // Pasted paths are looked up for local windows only.
+    const looked = await callRpc(90, 'composer.statPaths', { paths: [wsDir, insideCsv, join(wsDir, 'missing')] });
+    assert.deepEqual(looked.entries.map(item => [item.uri, item.isDirectory, item.exists]), [
+      [composerPathToFileUri(wsDir), true, true],
+      [composerPathToFileUri(insideCsv), false, true],
+      [composerPathToFileUri(join(wsDir, 'missing')), false, false]
+    ]);
+    currentSshKind = 'ssh';
+    contextId = 2;
+    await createContext();
+    assert.ok((await callRpc(91, 'composer.statPaths', { paths: [wsDir] })).error);
+    assert.ok((await callRpc(92, 'composer.readClipboardFiles')).error);
+    currentSshKind = 'local';
+    contextId = 3;
+    await createContext();
 
     // 1. Default officePreview=false: ensureLoaded returns disabled without injecting vendor, RPC throws disabled
     const evalCountBefore = evaluatedExpressions.length;

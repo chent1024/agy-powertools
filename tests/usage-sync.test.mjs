@@ -15,6 +15,7 @@ import {
   buildPeerSnapshot,
   createUsageSyncCoordinator,
   ensureDeviceIdentity,
+  folderSyncWait,
   formatSyncWriteError,
   preparePeerRequests,
   readPeerSnapshots,
@@ -26,7 +27,8 @@ import {
   SYNC_MAX_PEER_FILES,
   SYNC_MAX_REQUESTS,
   SYNC_SCHEMA_VERSION,
-  writePeerSnapshot
+  writePeerSnapshot,
+  writePeerSnapshotAsync
 } from '../lib/usage-sync.mjs';
 import { runSyncCli } from '../scripts/sync.mjs';
 
@@ -1682,3 +1684,36 @@ function statSafeExists(target) {
     return false;
   }
 }
+
+test('Issue #850: folder sync does not download its own snapshot and waits longer for large histories', async t => {
+  assert.equal(folderSyncWait(0), 15_000);
+  assert.equal(folderSyncWait(100 * 1024), 15_000);
+  assert.equal(folderSyncWait(6 * 1024 * 1024), 307_200);
+  assert.equal(folderSyncWait(30 * 1024 * 1024), 600_000);
+
+  const root = mkdtempSync(join(tmpdir(), 'agy-sync-traffic-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const name = 'device-own.json', target = join(root, name);
+  const snapshot = id => buildPeerSnapshot({ deviceId: 'own', deviceName: 'own', requests: [{ id, deviceId: 'own', status: 'success', timestampMs: Date.now() - 1000 }] });
+  const readFile = fsPromises.readFile, reads = [];
+  const mock = t.mock.method(fsPromises, 'readFile', (path, ...args) => { reads.push(String(path)); return readFile(path, ...args); });
+  syncBuiltinESMExports();
+  try {
+    assert.equal((await writePeerSnapshotAsync(root, name, snapshot('a'))).written, true);
+    assert.equal((await writePeerSnapshotAsync(root, name, snapshot('b'), { knownStale: true })).written, true);
+    assert.deepEqual(reads, []);
+    // The first write after a restart still compares, so an unchanged file is not uploaded again.
+    const same = JSON.parse(readFileSync(target, 'utf8'));
+    assert.equal((await writePeerSnapshotAsync(root, name, same)).written, false);
+    assert.equal(reads.length, 1);
+
+    writePeerSnapshot(root, 'device-peer.json', buildPeerSnapshot({ deviceId: 'peer', deviceName: 'peer', requests: [{ id: 'p', deviceId: 'peer', status: 'success', timestampMs: Date.now() - 1000 }] }));
+    reads.length = 0;
+    const result = await readPeerSnapshotsAsync([root], { excludeDeviceIds: new Set(['own']) });
+    assert.deepEqual(result.peers.map(peer => peer.deviceId), ['peer']);
+    assert.deepEqual(reads.map(path => path.split(/[\\/]/).pop()), ['device-peer.json']);
+  } finally {
+    mock.mock.restore();
+    syncBuiltinESMExports();
+  }
+});

@@ -1573,14 +1573,14 @@ test('Codex worker and ask use live rollout contextWindow (overriding 500k defau
         defaultContextWindow: 500000,
         models: []
       }),
-      runCodexExecFn: async () => ({
+      runCodexExecFn: async ({ prompt }) => ({
         ok: true,
         threadId: 'thr_norollout_1',
         resumeCommand: 'codex resume thr_norollout_1',
         text: 'Done',
         steps: [],
         usage: { inputTokens: 300000, cachedInputTokens: 200000, outputTokens: 100, totalTokens: 300100 },
-        lastInputTokens: 50000,
+        lastInputTokens: prompt === 'Several steps' ? 0 : 50000,
         lastCachedTokens: 0,
         contextWindow: null,
         codexContextWindow: null,
@@ -1608,6 +1608,11 @@ test('Codex worker and ask use live rollout contextWindow (overriding 500k defau
       limitKind: 'total',
       usageSource: 'measured'
     });
+
+    const askSeveralSteps = await noRolloutService.ask({ target: 'codex::cpa/GPT-6.2-Astra', prompt: 'Several steps' });
+    assert.equal(askSeveralSteps.usage.inputTokens, 300000);
+    assert.equal(askSeveralSteps.contextWindow.usedTokens, 0);
+    assert.equal(askSeveralSteps.contextWindow.usageSource, 'unavailable');
   } finally {
     tmp.clean();
   }

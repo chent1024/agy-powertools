@@ -25,6 +25,11 @@ test('CURRENCIES, CURRENCY_META, and formatCurrency support all 16 global curren
   // Two-decimal currencies
   assert.equal(formatCurrency(10, 'USD'), '$10.00');
   assert.equal(formatCurrency(0.0008, 'USD'), '$0.0008');
+  assert.equal(formatCurrency(0, 'USD'), '$0.00');
+  assert.equal(formatCurrency(0.00003, 'USD'), '< $0.0001');
+  assert.equal(formatCurrency(-0.00003, 'USD'), '> -$0.0001');
+  assert.equal(formatCurrency(0.0001, 'USD'), '$0.0001');
+  assert.equal(formatCurrency(0.00003, 'CNY', 7), '¥0.0002');
   assert.equal(formatCurrency(10, 'CNY'), '¥67.00');
   assert.equal(formatCurrency(10, 'CNY', 7.5), '¥75.00');
   assert.equal(formatCurrency(10, 'CNY', { CNY: 7.2 }), '¥72.00');
@@ -46,6 +51,7 @@ test('CURRENCIES, CURRENCY_META, and formatCurrency support all 16 global curren
   assert.equal(formatCurrency(0.00267, 'JPY'), '¥0.4');
   assert.equal(formatCurrency(0.0008, 'JPY'), '¥0.12');
   assert.equal(formatCurrency(0.00001, 'JPY'), '< ¥0.01');
+  assert.equal(formatCurrency(-0.00001, 'JPY'), '> -¥0.01');
   assert.equal(formatCurrency(10, 'KRW'), '₩13,800');
   assert.equal(formatCurrency(10, 'VND'), '₫254,000');
   assert.equal(formatCurrency(10, 'JPY', { JPY: 155 }), '¥1,550');

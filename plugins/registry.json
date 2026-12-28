@@ -167,6 +167,42 @@
       },
       "legacyCompatible": false,
       "recommendedNaming": "agy-powertools-mods-*"
+    },
+    {
+      "id": "agy-powertools-mods-quick-prompts",
+      "name": "agy-powertools-mods-quick-prompts",
+      "author": "onlyone1019",
+      "repoUrl": "https://github.com/onlyone1019/agy-powertools-mods-quick-prompts",
+      "releasesUrl": "https://github.com/onlyone1019/agy-powertools-mods-quick-prompts/releases",
+      "category": "extension",
+      "summary": {
+        "zh-CN": "在输入框上方轻量悬浮展示置顶常用提示词，并提供底栏原生图标与 Alt+P 命令浮层，支持搜索、分组筛选、键盘快选与内联管理。",
+        "en": "Floating pinned quick prompts above the composer with a native footer icon and Alt+P command palette supporting search, group filtering, keyboard selection, and inline management."
+      },
+      "riskNote": {
+        "zh-CN": "社区独立维护。注册仅监听 127.0.0.1 的令牌鉴权 Sidecar，只读本机 DevToolsActivePort 并通过本地 CDP 以纯 DOM API 注入界面（零 innerHTML/eval）；提示词数据仅读写自身 plugin_data 目录，零外网请求，不修改 app.asar 或 Powertools 本体，不访问任何凭据或系统钥匙串。",
+        "en": "Community-maintained. Registers a 127.0.0.1 token-authenticated Sidecar, reads local DevToolsActivePort read-only, and injects pure DOM UI via local CDP (zero innerHTML/eval). Persists prompt data strictly in its own plugin_data directory; zero outbound network requests; never modifies app.asar or Powertools files, and never accesses credentials or OS keyrings."
+      },
+      "legacyCompatible": false,
+      "recommendedNaming": "agy-powertools-mods-*"
+    },
+    {
+      "id": "agy-powertools-mods-token-stats",
+      "name": "agy-powertools-mods-token-stats",
+      "author": "wushengfang013-ux",
+      "repoUrl": "https://github.com/wushengfang013-ux/agy-powertools-mods-token-stats",
+      "releasesUrl": "https://github.com/wushengfang013-ux/agy-powertools-mods-token-stats/releases",
+      "category": "extension",
+      "summary": {
+        "zh-CN": "在输入框额度徽章右侧与侧栏展示未命中输入 / 缓存命中 / 输出（含思考与正文）/ 合计 Token 拆分、按模型明细、近 7 天趋势与实时配额，自动同步 Powertools 字体设置。",
+        "en": "Inline composer button (next to the quota badge) and side-pane view showing uncached input / cache hit / output (thinking & response) / total token breakdown, per-model stats, 7-day trend, and live quotas with dynamic Powertools font sync."
+      },
+      "riskNote": {
+        "zh-CN": "社区独立维护。注册仅监听 127.0.0.1 的令牌鉴权 Sidecar，只读读取 Powertools 本地 usage-history-cache.json、quota-snapshots.json 及 settings.json 的 customFont/customFontWeight 字段；只读本机 DevToolsActivePort 并经本地 CDP 以纯 DOM API 挂载按钮（零 innerHTML/eval，可设 PTMOD_TS_DISABLE_INLINE=1 关闭）；零外网请求，不修改 app.asar 或 Powertools 本体，不访问任何凭据或系统钥匙串。",
+        "en": "Community-maintained. Registers a 127.0.0.1 token-authenticated Sidecar that reads only Powertools local usage-history-cache.json, quota-snapshots.json, and customFont/customFontWeight from settings.json read-only. Reads local DevToolsActivePort and mounts a pure DOM UI button via local CDP (zero innerHTML/eval; disable with PTMOD_TS_DISABLE_INLINE=1). Zero outbound network requests; never modifies app.asar or Powertools files, and never accesses credentials or OS keyrings."
+      },
+      "legacyCompatible": false,
+      "recommendedNaming": "agy-powertools-mods-*"
     }
   ]
 }

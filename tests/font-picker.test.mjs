@@ -20,7 +20,7 @@ function picker(loadLocalFonts, fontError = '', language = 'zh-CN', initialOptio
     },
     useSyncExternalStore: (_, snapshot) => snapshot()
   };
-  const context = vm.createContext({ React, window: {},
+  const context = vm.createContext({ React, window: {}, setTimeout, clearTimeout,
     document: { createElement: () => ({ dataset: {} }), head: { append() {} } },
     HC: 'popover', IC: 'trigger', JC: 'content', kT: 'select', lT: 'select-trigger', mT: 'select-menu', nT: 'select-item',
     Uy: 'button', UP: 'row', TP: 'card', VP: 'section', XP: 'switch', dq: 'icon'
@@ -63,6 +63,7 @@ function picker(loadLocalFonts, fontError = '', language = 'zh-CN', initialOptio
   return { render, all, byId, open, close, calls };
 }
 const tick = () => new Promise(resolve => setImmediate(resolve));
+const settle = (ms = 170) => new Promise(resolve => setTimeout(resolve, ms));
 
 test('已安装字体搜索和选择，选择后立即保存', async () => {
   let queries = 0;
@@ -202,6 +203,7 @@ test('Issue #838: 大字体库按虚拟窗口渲染并仅按需本地化可见�
   assert.equal(options[0].props['data-font-family'], 'Font 000');
   assert.equal(ui.byId(tree, 'agy-font-picker-spacer-top').length, 0);
   assert.equal(ui.byId(tree, 'agy-font-picker-spacer-bottom').length, 1);
+  await settle();
   assert.equal(localizeCalls.at(-1).all, false);
   assert.equal(localizeCalls.at(-1).families.length, options.length);
 
@@ -219,10 +221,12 @@ test('Issue #838: 大字体库按虚拟窗口渲染并仅按需本地化可见�
   ui.byId(tree, 'agy-font-picker-search')[0].props.onChange({ target: { value: 'Font 250' } });
   tree = ui.render();
   assert.deepEqual(ui.byId(tree, 'agy-font-picker-option').map(n => n.props['data-font-family']), ['Font 250']);
+  await settle();
   assert.equal(localizeCalls.at(-1).all, false);
 
   ui.byId(tree, 'agy-font-picker-search')[0].props.onChange({ target: { value: '微软' } });
   tree = ui.render();
+  await settle(20);
   assert.equal(localizeCalls.at(-1).all, true);
 
   // 关闭弹窗立即停止本地化并卸载选项节点
@@ -274,4 +278,30 @@ test('Issue #838: 大字体库中的方向键、Home 与 End 按完整列表移�
       paint();
     }
   }
+});
+
+test('Issue #838: 拖动滚动条时不加载经过的字体，停下后才逐个显示字体样式', async () => {
+  const names = Array.from({ length: 264 }, (_, i) => `Font ${String(i).padStart(3, '0')}`);
+  const localized = [];
+  const ui = picker(async () => names, '', 'zh-CN', {}, 'CustomFontSetting', { runEffects: true, localizeFonts: families => localized.push(...families) });
+  ui.open(ui.render());
+  await tick();
+  const styled = tree => ui.byId(tree, 'agy-font-picker-option').filter(node => node.children[0].props.style.fontFamily).map(node => node.props['data-font-family']);
+  const seen = new Set();
+  let tree = ui.render();
+  for (let top = 0; top <= 264 * 36; top += 400) {
+    ui.all(tree, node => node.props?.role === 'listbox')[0].props.onScroll({ currentTarget: { scrollTop: top } });
+    tree = ui.render();
+    styled(tree).forEach(name => seen.add(name));
+    await tick();
+  }
+  assert.equal(seen.size, 0);
+  await settle(260);
+  tree = ui.render();
+  const shown = styled(tree);
+  assert.ok(shown.length > 0 && shown.length < ui.byId(tree, 'agy-font-picker-option').length);
+  await settle(600);
+  tree = ui.render();
+  assert.equal(styled(tree).length, ui.byId(tree, 'agy-font-picker-option').length);
+  assert.ok(ui.byId(tree, 'agy-font-picker-option').some(node => node.props['data-font-family'] === 'Font 263'));
 });

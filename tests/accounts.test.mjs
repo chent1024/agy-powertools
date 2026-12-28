@@ -759,6 +759,53 @@ test('Issue #275 pauses dashboard polling while hidden or outside dashboard tabs
   unmount();
 });
 
+test('titlebar quick overview pauses dashboard and proxy polling while hidden, resumes once, and stops on close', () => {
+  const document = Object.assign(new EventTarget(), {
+    hidden: false, createElement: () => ({ dataset: {}, remove() {} }), head: { append() {} }, querySelector: () => null
+  });
+  const timers = new Map(), effects = [], loads = [];
+  const ui = createPanelHarness(null, { enabled: true, titlebarQuickPanel: true }, {
+    document,
+    useEffect: effect => effects.push(effect),
+    setInterval: (fn, delay) => { timers.set(fn, delay); return fn; },
+    clearInterval: fn => timers.delete(fn),
+    onLoadDashboard: () => loads.push('dashboard'),
+    onLoadProxyStatus: () => loads.push('proxy')
+  });
+  const toggle = () => ui.find(ui.renderQuickPopover(), 'agy-titlebar-quick-trigger').props.onClick();
+  const mountEffects = () => {
+    effects.length = 0;
+    ui.renderQuickPopover();
+    const cleanups = effects.map(effect => effect());
+    return () => cleanups.forEach(cleanup => cleanup?.());
+  };
+  const setHidden = hidden => { document.hidden = hidden; document.dispatchEvent(new Event('visibilitychange')); };
+  const pollTimers = () => [...timers].filter(([, delay]) => delay === 15000).map(([fn]) => fn);
+
+  toggle();
+  const cleanupOpen = mountEffects();
+  assert.deepEqual(loads, ['dashboard', 'proxy'], 'Opening starts one initial load');
+  assert.equal(pollTimers().length, 1);
+  const [tick] = pollTimers();
+  document.hidden = true;
+  tick();
+  setHidden(true);
+  assert.deepEqual(loads, ['dashboard', 'proxy'], 'Hidden windows do not call the sidecar');
+  assert.equal(pollTimers().length, 0);
+  setHidden(false);
+  setHidden(false);
+  assert.deepEqual(loads, ['dashboard', 'proxy', 'dashboard', 'proxy']);
+  assert.equal(pollTimers().length, 1);
+  toggle();
+  cleanupOpen();
+  const cleanupClosed = mountEffects();
+  setHidden(true);
+  setHidden(false);
+  assert.equal(pollTimers().length, 0);
+  assert.equal(loads.length, 4);
+  cleanupClosed();
+});
+
 test('AccountSwitcher, Quotas, and Settings implement master switch risk warning, Argon group, integrated native settings, and refresh controls', () => {
   const now = Date.now();
   const realAccounts = [
@@ -2897,6 +2944,9 @@ test('Token unit (compact/zh), silent live FX currency display (USD/CNY with 6.7
   assert.ok(usdOvText.includes('1.18B'));
   assert.ok(usdOvText.includes('费用 (USD)'));
   assert.ok(usdOvText.includes('$10.00'));
+  const smallRequest = { ...sampleDash.requests[0], costUsd: 0.00003 };
+  const smallTable = usdUi.renderEventTable({ ...sampleDash, requests: [smallRequest] }, false);
+  assert.ok(usdUi.collectText(smallTable).includes('< $0.0001'));
   const usdPrice = usdUi.renderPricing(sampleDash);
   const usdPriceText = usdUi.collectText(usdPrice);
   assert.ok(usdPriceText.includes('每百万 Token 单价 (USD)'));
@@ -4606,6 +4656,45 @@ test('v2.18.0 UI: 4-protocol Providers, minimal 3-control Subagents Settings, na
   assert.equal(panelsSrc.includes('.pt-siwc-'), false);
   assert.equal(panelsSrc.includes('chatgpt-siwc'), false);
   assert.match(panelsSrc, /\.pt-provider-modal\{max-width:520px/);
+});
+
+test('Issue #871: a subagent without a measured context size shows neither 0% nor 100%', () => {
+  const worker = (sessionId, usage) => ({
+    sessionId,
+    role: 'Codex run',
+    status: 'completed',
+    backend: 'codex',
+    model: 'gpt-6.3-astra',
+    permission: 'read-only',
+    contextWindow: { usedTokens: 0, maxTokens: 1_000_000, usedPercent: 0, cachedTokens: 0, newInputTokens: 0, cacheHitPercent: 0, usageSource: 'unavailable' },
+    usage,
+    turns: []
+  });
+  const finished = worker('sub_unknown_1', { inputTokens: 4_220_000, cachedInputTokens: 3_970_000, outputTokens: 0, totalTokens: 4_220_000 });
+  const fresh = worker('sub_fresh_1', { inputTokens: 0, outputTokens: 0, totalTokens: 0 });
+  const status = { ok: true, active: [], recent: [finished, fresh] };
+  const ui = createPanelHarness(null, { enabled: true, language: 'zh-CN', externalSubagents: true }, {
+    externalWorkers: () => status,
+    externalWorkerDetail: id => status.recent.find(item => item.sessionId === id) || null,
+    getExternalWorkerStatus: async () => status
+  });
+
+  const overview = ui.renderOverviewExternalWorkers();
+  assert.equal(ui.find(overview, 'agy-external-worker-row-ctx-sub_unknown_1'), null);
+  assert.equal(ui.collectText(ui.find(overview, 'agy-external-worker-row-tok-sub_unknown_1')).trim(), '4.22M');
+  assert.equal(ui.collectText(ui.find(overview, 'agy-external-worker-row-ctx-sub_fresh_1')).trim(), '0%');
+
+  let tree = ui.renderSubagentWorkspace({ initialSessionId: 'sub_unknown_1' });
+  const trigger = ui.find(tree, 'agy-ext-subagent-ctx-trigger');
+  assert.equal(ui.collectText(trigger).trim(), '4.22M');
+  assert.equal(trigger.props.style.color, 'var(--muted-foreground)');
+  trigger.props.onClick();
+  tree = ui.renderSubagentWorkspace({ initialSessionId: 'sub_unknown_1' });
+  const popover = ui.collectText(ui.find(tree, 'agy-ext-subagent-ctx-popover'));
+  assert.ok(popover.includes('- / 1M'), popover);
+  assert.ok(popover.includes('累计输入'));
+  assert.equal(popover.includes('%'), false, popover);
+  assert.equal(popover.includes('剩余空间'), false);
 });
 
 test('Powertools Subagents Context Ring, Context/Speed popovers, Codex terminal resume copy, and dynamic Codex catalog + per-model effort UI', async () => {

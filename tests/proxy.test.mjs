@@ -5,6 +5,7 @@ import { mkdirSync, mkdtempSync, rmSync, statSync, utimesSync, writeFileSync } f
 import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
+import tls from 'node:tls';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -297,7 +298,9 @@ function createSelfSignedCert(hostnames) {
   const validity = derSeq(derUtcTime(new Date(now - 86_400_000)), derUtcTime(new Date(now + 86_400_000)));
   const sanExt = derSeq(
     derOid('2.5.29.17'),
-    derTag(0x04, derSeq(...names.map(h => derTag(0x82, Buffer.from(h, 'ascii')))))
+    derTag(0x04, derSeq(...names.map(h => (net.isIPv4(h)
+      ? derTag(0x87, Buffer.from(h.split('.').map(Number)))
+      : derTag(0x82, Buffer.from(h, 'ascii'))))))
   );
   const extensions = derTag(0xa3, derSeq(sanExt));
   const tbs = derSeq(
@@ -547,6 +550,59 @@ test('createProxyFetcher tunnels HTTPS requests through HTTP CONNECT and SOCKS5 
     assert.deepEqual(socksTargets, [`${targetHost}:443`]);
   } finally {
     for (const timer of slowTimers) clearInterval(timer);
+    await httpProxy.close();
+    await socksProxy.close();
+    await httpsServer.close();
+  }
+});
+
+test('createProxyFetcher verifies an IP-only certificate against the target IP through HTTP CONNECT and SOCKS5 proxies', async () => {
+  const targetHost = '203.0.113.10';
+  const { key, cert } = createSelfSignedCert(targetHost);
+  const httpsServer = await listenHttps({ key, cert }, (req, res) => {
+    res.writeHead(200, { 'Content-Type': 'text/plain' });
+    res.end('ip-ok');
+  });
+  const pipeTo = (clientSocket, leftover, reply) => {
+    const upstream = net.connect(httpsServer.port, '127.0.0.1', () => {
+      clientSocket.write(reply);
+      if (leftover.length) upstream.write(leftover);
+      clientSocket.pipe(upstream);
+      upstream.pipe(clientSocket);
+    });
+    upstream.on('error', () => clientSocket.destroy());
+    clientSocket.on('error', () => upstream.destroy());
+    upstream.on('close', () => clientSocket.destroy());
+    clientSocket.on('close', () => upstream.destroy());
+  };
+  const httpProxy = await listenTcp(clientSocket => {
+    let buf = Buffer.alloc(0);
+    const onData = chunk => {
+      buf = Buffer.concat([buf, chunk]);
+      const endIdx = buf.indexOf('\r\n\r\n');
+      if (endIdx === -1) return;
+      clientSocket.off('data', onData);
+      pipeTo(clientSocket, buf.subarray(endIdx + 4), 'HTTP/1.1 200 Connection Established\r\n\r\n');
+    };
+    clientSocket.on('data', onData);
+  });
+  const socksProxy = await listenTcp(clientSocket => {
+    clientSocket.once('data', () => {
+      clientSocket.write(Buffer.from([5, 0]));
+      clientSocket.once('data', () => {
+        pipeTo(clientSocket, Buffer.alloc(0), Buffer.from([5, 0, 0, 1, 127, 0, 0, 1, 0, 0]));
+      });
+    });
+  });
+  try {
+    for (const proxyUrl of [`http://127.0.0.1:${httpProxy.port}`, `socks5://127.0.0.1:${socksProxy.port}`]) {
+      const doFetch = createProxyFetcher({ proxyUrl, strictProxy: true, tlsOptions: { ca: cert } });
+      const res = await doFetch(`https://${targetHost}/v1/models`, { timeoutMs: 5000 });
+      assert.equal(res.status, 200);
+      assert.equal(await res.text(), 'ip-ok');
+    }
+  } finally {
+    destroyProxyPools();
     await httpProxy.close();
     await socksProxy.close();
     await httpsServer.close();
@@ -1521,4 +1577,44 @@ test('SOCKS5 CONNECT rejects >255-byte hostnames before sending truncated uint8 
     destroyProxyPools();
     await socksProxy.close();
   }
+});
+
+test('Issue #886: unread TLS session tickets on a new proxied socket do not drop the request', async t => {
+  const targetHost = 'tickets.test';
+  const { key, cert } = createSelfSignedCert(targetHost);
+  const httpsServer = await listenHttps({ key, cert }, (_req, res) => res.end('ok'));
+  const httpProxy = await listenTcp(clientSocket => {
+    clientSocket.once('data', () => {
+      const upstream = net.connect(httpsServer.port, '127.0.0.1', () => {
+        clientSocket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
+        clientSocket.pipe(upstream);
+        upstream.pipe(clientSocket);
+      });
+      upstream.on('error', () => clientSocket.destroy());
+      clientSocket.on('error', () => upstream.destroy());
+    });
+  });
+  // Node.js 22.24, 24.24 and 26.15 ask the handle for unread bytes before they send a request (nodejs/node#68144).
+  const connect = tls.connect;
+  let sockets = 0;
+  tls.connect = (...args) => {
+    const socket = connect(...args);
+    socket.once('secureConnect', () => {
+      sockets++;
+      socket._handle.hasPendingRead = () => true;
+    });
+    return socket;
+  };
+  t.after(async () => {
+    tls.connect = connect;
+    destroyProxyPools();
+    await httpProxy.close();
+    await httpsServer.close();
+  });
+  const doFetch = createProxyFetcher({ proxyUrl: `http://127.0.0.1:${httpProxy.port}`, strictProxy: true, tlsOptions: { ca: cert } });
+  for (const keepAlive of [true, false]) {
+    const res = await doFetch(`https://${targetHost}/file`, { timeoutMs: 5000, keepAlive });
+    assert.equal(await res.text(), 'ok');
+  }
+  assert.ok(sockets >= 1);
 });

@@ -1345,6 +1345,428 @@ test('Issue #800: sidebarProjectLimit re-applies on same value and retries with 
   assert.ok(h3.clearedIds.includes(pendingId));
 });
 
+function createSidebarExternalStore(initialValue, { onNotify } = {}) {
+  let current = initialValue;
+  let snapshotFn = () => current;
+  let setValueCalls = 0;
+  let notifyCount = 0;
+  const updates = [];
+  const persisted = [];
+  const store = {
+    subscribe() { return () => {}; },
+    get getSnapshot() { return snapshotFn; },
+    setValue(updater) {
+      setValueCalls++;
+      const prev = current;
+      const next = typeof updater === 'function' ? updater(prev) : updater;
+      if (Object.is(next, prev)) return;
+      current = next;
+      snapshotFn = () => current;
+      notifyCount++;
+      updates.push({ prev, next, snapshotFn });
+      persisted.push(JSON.parse(JSON.stringify(next)));
+      onNotify?.(next, snapshotFn);
+    }
+  };
+  return {
+    store,
+    get value() { return current; },
+    set value(next) { current = next; snapshotFn = () => current; },
+    get setValueCalls() { return setValueCalls; },
+    get notifyCount() { return notifyCount; },
+    updates,
+    persisted
+  };
+}
+
+test('Antigravity 2.43+ useSyncExternalStore refreshes sidebar, resets expanded cache, and handles pre-commit consecutive updates', async t => {
+  const { JSDOM } = await import('jsdom');
+  const { window } = new JSDOM('<aside role="navigation" aria-label="Sidebar"><div data-testid="sidebar-navigation-items"></div></aside>');
+  t.after(() => window.close());
+  const { document } = window;
+  const sidebarNode = document.querySelector('aside');
+
+  const nativeFlat = args => {
+    const out = [];
+    for (const g of args.groups) {
+      out.push({ type: 'header', id: `header-${g.id}`, label: g.label });
+      const collapsed = args.onlyShowFirstFewConvos?.[g.id] ?? true;
+      const slice = collapsed ? g.items.slice(0, 6) : g.items;
+      for (const it of slice) out.push({ type: 'row', id: it.cascadeId, cascadeId: it.cascadeId, isIndented: true, groupId: g.id });
+      if (g.items.length > 6) out.push({ type: 'show-more', id: `show-more-${g.id}`, label: collapsed ? `See all (${g.items.length})` : 'See less', groupId: g.id, isIndented: true });
+    }
+    return out;
+  };
+
+  let unrelatedCalls = 0;
+  let disabledCalls = 0;
+  let falsyEnabledCalls = 0;
+  let autoCommit = true;
+
+  const hSync = { memoizedState: null, queue: null, next: null };
+  const zra = createSidebarExternalStore(
+    { onlyShowFirstFewConvos: { p1: false }, otherFlag: true },
+    {
+      onNotify(next, snapFn) {
+        if (!autoCommit) return;
+        hSync.memoizedState = next;
+        hSync.queue = { value: next, getSnapshot: snapFn };
+      }
+    }
+  );
+  hSync.memoizedState = zra.value;
+  hSync.queue = { value: zra.value, getSnapshot: zra.store.getSnapshot };
+
+  const unrelatedStore = {
+    subscribe() { return () => {}; },
+    getSnapshot: () => ['p1'],
+    setValue() { unrelatedCalls++; }
+  };
+  const disabledStore = {
+    subscribe() { return () => {}; },
+    getSnapshot: () => ({ onlyShowFirstFewConvos: {} }),
+    setValue() { disabledCalls++; }
+  };
+  const falsyEnabledStore = {
+    subscribe() { return () => {}; },
+    getSnapshot: () => ({ onlyShowFirstFewConvos: {} }),
+    setValue() { falsyEnabledCalls++; }
+  };
+
+  // Mimic Antigravity 2.43+ Ak hook chain on the same Fiber:
+  // unrelated Ak store -> disabled Yra stores -> sidebar_section_display store -> useLayoutEffect -> useSyncExternalStore (no dispatch)
+  sidebarNode['__reactFiber$sb'] = {
+    memoizedState: {
+      memoizedState: { enabled: true, key: 'projectsOrder', store: unrelatedStore },
+      next: {
+        memoizedState: { enabled: false, key: 'sidebar_section_display', store: disabledStore },
+        next: {
+          memoizedState: { enabled: 0, key: 'sidebar_section_display', store: falsyEnabledStore },
+          next: {
+            memoizedState: { enabled: true, key: 'sidebar_section_display', store: zra.store },
+            next: {
+              memoizedState: { tag: 4, create() {} },
+              next: hSync
+            }
+          }
+        }
+      }
+    }
+  };
+
+  const context = vm.createContext({
+    document,
+    __agyNativeBindings: { names: { resolve: 'sjc', segment: 'Yyc', menu: 'lHc', sidebarItems: 'VWc' } },
+    VWc: nativeFlat
+  });
+  vm.runInContext(readFileSync(new URL('../lib/native-client.js', import.meta.url), 'utf8'), context);
+  const adapter = context.__agyNativeAdapter;
+  const groups = [{ id: 'p1', label: 'Proj1', items: Array.from({ length: 8 }, (_, i) => ({ cascadeId: `c${i}` })) }];
+  const renderSidebar = () => context.VWc({ groups, groupBy: 'project', onlyShowFirstFewConvos: zra.value.onlyShowFirstFewConvos });
+
+  // 1. Initial hydration (resetExpanded === false): emits a fresh reference, notifies once, preserves manual expand state
+  const initSnapFn = zra.store.getSnapshot;
+  adapter.setEnabled(true);
+  adapter.setSidebarProjectLimit(5);
+  assert.equal(zra.setValueCalls, 1);
+  assert.equal(zra.notifyCount, 1);
+  assert.notEqual(zra.updates.at(-1).next, zra.updates.at(-1).prev);
+  assert.notEqual(zra.store.getSnapshot, initSnapFn);
+  assert.deepEqual(JSON.parse(JSON.stringify(zra.value)), { onlyShowFirstFewConvos: { p1: false }, otherFlag: true });
+  assert.equal(renderSidebar().filter(x => x.type === 'row').length, 8);
+  assert.equal(unrelatedCalls, 0);
+  assert.equal(disabledCalls, 0);
+  assert.equal(falsyEnabledCalls, 0);
+
+  // 2. User changes to concrete limit (5 -> 2): resets onlyShowFirstFewConvos to {}, persists, and collapses immediately
+  adapter.setSidebarProjectLimit(2);
+  assert.equal(zra.setValueCalls, 2);
+  assert.equal(zra.notifyCount, 2);
+  assert.notEqual(zra.updates.at(-1).next, zra.updates.at(-1).prev);
+  assert.deepEqual(JSON.parse(JSON.stringify(zra.value)), { onlyShowFirstFewConvos: {}, otherFlag: true });
+  assert.deepEqual(zra.persisted.at(-1), { onlyShowFirstFewConvos: {}, otherFlag: true });
+  let items = renderSidebar();
+  assert.equal(items.filter(x => x.type === 'row').length, 2);
+  assert.equal(items.at(-1).label, 'See all (8)');
+
+  // 3. Changing concrete limit when onlyShowFirstFewConvos is ALREADY {} (2 -> 3) still emits a fresh reference and re-renders
+  assert.deepEqual(JSON.parse(JSON.stringify(zra.value.onlyShowFirstFewConvos)), {});
+  adapter.setSidebarProjectLimit(3);
+  assert.equal(zra.setValueCalls, 3);
+  assert.equal(zra.notifyCount, 3);
+  assert.notEqual(zra.updates.at(-1).next, zra.updates.at(-1).prev);
+  assert.deepEqual(JSON.parse(JSON.stringify(zra.value)), { onlyShowFirstFewConvos: {}, otherFlag: true });
+  items = renderSidebar();
+  assert.equal(items.filter(x => x.type === 'row').length, 3);
+  assert.equal(items.at(-1).label, 'See all (8)');
+
+  // 4. All remaining resetExpanded === false paths (-1, setEnabled(false), setEnabled(true)) emit next !== prev and increment notifyCount
+  zra.value = { onlyShowFirstFewConvos: { p1: false }, otherFlag: true };
+  hSync.memoizedState = zra.value;
+  hSync.queue = { value: zra.value, getSnapshot: zra.store.getSnapshot };
+
+  adapter.setSidebarProjectLimit(-1);
+  assert.equal(zra.setValueCalls, 4);
+  assert.equal(zra.notifyCount, 4);
+  assert.notEqual(zra.updates.at(-1).next, zra.updates.at(-1).prev);
+  assert.deepEqual(JSON.parse(JSON.stringify(zra.value)), { onlyShowFirstFewConvos: { p1: false }, otherFlag: true });
+  items = renderSidebar();
+  assert.equal(items.filter(x => x.type === 'row').length, 8);
+  assert.equal(items.some(x => x.type === 'show-more'), false);
+
+  adapter.setEnabled(false);
+  assert.equal(zra.setValueCalls, 5);
+  assert.equal(zra.notifyCount, 5);
+  assert.notEqual(zra.updates.at(-1).next, zra.updates.at(-1).prev);
+  assert.deepEqual(JSON.parse(JSON.stringify(zra.value)), { onlyShowFirstFewConvos: { p1: false }, otherFlag: true });
+
+  adapter.setEnabled(true);
+  assert.equal(zra.setValueCalls, 6);
+  assert.equal(zra.notifyCount, 6);
+  assert.notEqual(zra.updates.at(-1).next, zra.updates.at(-1).prev);
+  assert.deepEqual(JSON.parse(JSON.stringify(zra.value)), { onlyShowFirstFewConvos: { p1: false }, otherFlag: true });
+
+  // 5. Switching back to default (0) resets expanded groups and restores native VWc
+  adapter.setSidebarProjectLimit(0);
+  assert.equal(zra.setValueCalls, 7);
+  assert.equal(zra.notifyCount, 7);
+  assert.notEqual(zra.updates.at(-1).next, zra.updates.at(-1).prev);
+  assert.deepEqual(JSON.parse(JSON.stringify(zra.value)), { onlyShowFirstFewConvos: {}, otherFlag: true });
+  assert.equal(context.VWc, nativeFlat);
+
+  // 6. Consecutive synchronous limit changes before React commits (hSync.queue.getSnapshot stays stale while store.getSnapshot rotates)
+  autoCommit = false;
+  const staleSyncSnapshotFn = hSync.queue.getSnapshot;
+  const callsBeforeBurst = zra.setValueCalls;
+  const notifiesBeforeBurst = zra.notifyCount;
+  adapter.setSidebarProjectLimit(2);
+  adapter.setSidebarProjectLimit(3);
+  assert.equal(hSync.queue.getSnapshot, staleSyncSnapshotFn);
+  assert.notEqual(zra.store.getSnapshot, staleSyncSnapshotFn);
+  assert.equal(zra.setValueCalls, callsBeforeBurst + 2);
+  assert.equal(zra.notifyCount, notifiesBeforeBurst + 2);
+  assert.notEqual(zra.updates.at(-2).next, zra.updates.at(-2).prev);
+  assert.notEqual(zra.updates.at(-1).next, zra.updates.at(-1).prev);
+  items = renderSidebar();
+  assert.equal(items.filter(x => x.type === 'row').length, 3);
+  assert.equal(items.at(-1).label, 'See all (8)');
+
+  assert.equal(unrelatedCalls, 0);
+  assert.equal(disabledCalls, 0);
+  assert.equal(falsyEnabledCalls, 0);
+  adapter.dispose();
+});
+
+test('Antigravity 2.43+ useSyncExternalStore retries with backoff when sidebar mounts after startup (#800)', async t => {
+  const { JSDOM } = await import('jsdom');
+  const { window } = new JSDOM('<div id="app"></div>');
+  t.after(() => window.close());
+  const { document } = window;
+  let timerId = 1;
+  const timers = new Map();
+  const context = vm.createContext({
+    document,
+    setTimeout(fn, ms) { const id = timerId++; timers.set(id, { fn, ms }); return id; },
+    clearTimeout(id) { timers.delete(id); },
+    __agyNativeBindings: { names: { resolve: 'sjc', segment: 'Yyc', menu: 'lHc', sidebarItems: 'VWc' } },
+    VWc: args => args.groups
+  });
+  vm.runInContext(readFileSync(new URL('../lib/native-client.js', import.meta.url), 'utf8'), context);
+  const adapter = context.__agyNativeAdapter;
+
+  const hSync = { memoizedState: null, queue: null, next: null };
+  const zra = createSidebarExternalStore(
+    { onlyShowFirstFewConvos: { p1: false }, otherFlag: true },
+    {
+      onNotify(next, snapFn) {
+        hSync.memoizedState = next;
+        hSync.queue = { value: next, getSnapshot: snapFn };
+      }
+    }
+  );
+  hSync.memoizedState = zra.value;
+  hSync.queue = { value: zra.value, getSnapshot: zra.store.getSnapshot };
+
+  adapter.setEnabled(true);
+  adapter.setSidebarProjectLimit(3);
+  assert.equal(zra.setValueCalls, 0);
+  assert.equal(zra.notifyCount, 0);
+  assert.equal(timers.size, 1);
+
+  // Mount the 2.43+ useSyncExternalStore sidebar and fire the scheduled backoff timer
+  const aside = document.createElement('aside');
+  aside.setAttribute('role', 'navigation');
+  aside.setAttribute('aria-label', 'Sidebar');
+  aside['__reactFiber$sb'] = {
+    memoizedState: {
+      memoizedState: { enabled: true, key: 'sidebar_section_display', store: zra.store },
+      next: hSync
+    }
+  };
+  document.getElementById('app').appendChild(aside);
+
+  const [retryId, retryTimer] = [...timers.entries()][0];
+  timers.delete(retryId);
+  retryTimer.fn();
+
+  assert.equal(zra.setValueCalls, 1);
+  assert.equal(zra.notifyCount, 1);
+  assert.notEqual(zra.updates.at(-1).next, zra.updates.at(-1).prev);
+  assert.equal(timers.size, 0);
+  assert.deepEqual(JSON.parse(JSON.stringify(zra.value)), { onlyShowFirstFewConvos: { p1: false }, otherFlag: true });
+  adapter.dispose();
+});
+
+test('Antigravity 2.43+ external store refresh enforces guards, error isolation, hook order, fallback state, and legacy/clock precedence', () => {
+  const nativeClientCode = readFileSync(new URL('../lib/native-client.js', import.meta.url), 'utf8');
+  const now = 1_798_047_904_212;
+  const createCtx = fiber => {
+    const context = vm.createContext({
+      Date: { now: () => now },
+      document: { querySelector: () => (fiber ? { __reactFiber$sb: fiber } : null) },
+      __agyNativeBindings: { names: { sidebarItems: 'VWc' } },
+      VWc: args => args
+    });
+    vm.runInContext(nativeClientCode, context);
+    return context.__agyNativeAdapter;
+  };
+
+  // 1. Missing target hook (onlyShowFirstFewConvos absent on Fiber) must never trigger store.setValue
+  const orphanZra = createSidebarExternalStore({ onlyShowFirstFewConvos: { p1: false } });
+  const orphanAdapter = createCtx({
+    memoizedState: {
+      memoizedState: { enabled: true, key: 'sidebar_section_display', store: orphanZra.store },
+      next: { memoizedState: { unrelated: true }, next: null }
+    }
+  });
+  orphanAdapter.setSidebarProjectLimit(2);
+  assert.equal(orphanZra.setValueCalls, 0);
+  assert.equal(orphanZra.notifyCount, 0);
+  orphanAdapter.dispose();
+
+  // 2. Omitted `enabled` field is accepted, falsy `enabled` values are excluded, reversed hook order works, and throwing getSnapshot is skipped
+  const reversedZra = createSidebarExternalStore({ onlyShowFirstFewConvos: { p1: false }, keepMe: 1 });
+  let skippedDisabledCalls = 0;
+  let throwingSnapCalls = 0;
+  const disabledHooks = [false, 0, '', null, undefined].reduceRight(
+    (next, enabled) => ({
+      memoizedState: {
+        enabled,
+        store: {
+          getSnapshot: () => ({ onlyShowFirstFewConvos: {} }),
+          setValue() { skippedDisabledCalls++; }
+        }
+      },
+      next
+    }),
+    {
+      memoizedState: {
+        enabled: true,
+        store: {
+          getSnapshot() { throw new Error('snapshot boom'); },
+          setValue() { throwingSnapCalls++; }
+        }
+      },
+      next: {
+        // Omitted `enabled` field on a valid store wrapper after the target hook
+        memoizedState: { store: reversedZra.store },
+        next: null
+      }
+    }
+  );
+  const reversedAdapter = createCtx({
+    memoizedState: {
+      memoizedState: reversedZra.value,
+      queue: { value: reversedZra.value, getSnapshot: reversedZra.store.getSnapshot },
+      next: disabledHooks
+    }
+  });
+  reversedAdapter.setSidebarProjectLimit(2);
+  assert.equal(skippedDisabledCalls, 0);
+  assert.equal(throwingSnapCalls, 0);
+  assert.equal(reversedZra.setValueCalls, 1);
+  assert.equal(reversedZra.notifyCount, 1);
+  assert.notEqual(reversedZra.updates.at(-1).next, reversedZra.updates.at(-1).prev);
+  assert.deepEqual(JSON.parse(JSON.stringify(reversedZra.value)), { onlyShowFirstFewConvos: { p1: false }, keepMe: 1 });
+  reversedAdapter.dispose();
+
+  // 3. Throwing setValue on one Fiber does not throw uncaught and allows traversal to succeed on a child Fiber
+  let badSetCalls = 0;
+  const childZra = createSidebarExternalStore({ onlyShowFirstFewConvos: { p1: false } });
+  const badFiber = {
+    memoizedState: {
+      memoizedState: {
+        enabled: true,
+        store: {
+          getSnapshot: () => ({ onlyShowFirstFewConvos: {} }),
+          setValue() { badSetCalls++; throw new Error('setValue boom'); }
+        }
+      },
+      next: { memoizedState: { onlyShowFirstFewConvos: {} }, queue: { value: {} }, next: null }
+    },
+    child: {
+      memoizedState: {
+        memoizedState: { enabled: true, store: childZra.store },
+        next: { memoizedState: childZra.value, queue: { value: childZra.value, getSnapshot: childZra.store.getSnapshot }, next: null }
+      }
+    }
+  };
+  const fallbackAdapter = createCtx(badFiber);
+  fallbackAdapter.setSidebarProjectLimit(2);
+  assert.equal(badSetCalls, 1);
+  assert.equal(childZra.setValueCalls, 1);
+  assert.equal(childZra.notifyCount, 1);
+  assert.notEqual(childZra.updates.at(-1).next, childZra.updates.at(-1).prev);
+  fallbackAdapter.dispose();
+
+  // 4. Malformed prev values (null, array, primitive) safely fall back to { onlyShowFirstFewConvos: {} }
+  for (const malformedPrev of [null, undefined, ['bad'], 'bad']) {
+    let internalVal = malformedPrev;
+    let calls = 0;
+    let notifies = 0;
+    const store = {
+      getSnapshot: () => ({ onlyShowFirstFewConvos: {} }),
+      setValue(updater) {
+        calls++;
+        const prev = internalVal;
+        const next = updater(prev);
+        if (Object.is(next, prev)) return;
+        internalVal = next;
+        notifies++;
+      }
+    };
+    const badPrevAdapter = createCtx({
+      memoizedState: {
+        memoizedState: { enabled: true, store },
+        next: { memoizedState: { onlyShowFirstFewConvos: {} }, queue: { value: {} }, next: null }
+      }
+    });
+    badPrevAdapter.setSidebarProjectLimit(2);
+    assert.equal(calls, 1);
+    assert.equal(notifies, 1);
+    assert.deepEqual(JSON.parse(JSON.stringify(internalVal)), { onlyShowFirstFewConvos: {} });
+    badPrevAdapter.dispose();
+  }
+
+  // 5. Legacy useState (queue.dispatch) takes precedence over sibling externalStore.setValue
+  let legacyDispatches = 0;
+  const siblingZra = createSidebarExternalStore({ onlyShowFirstFewConvos: { p1: false } });
+  const legacyAdapter = createCtx({
+    memoizedState: {
+      memoizedState: { enabled: true, store: siblingZra.store },
+      next: {
+        memoizedState: { onlyShowFirstFewConvos: { p1: false } },
+        queue: { dispatch() { legacyDispatches++; } },
+        next: null
+      }
+    }
+  });
+  legacyAdapter.setSidebarProjectLimit(2);
+  assert.equal(legacyDispatches, 1);
+  assert.equal(siblingZra.setValueCalls, 0);
+  legacyAdapter.dispose();
+});
+
 test('composerCascadeId resolves nearest conversationId or effectiveCascadeId for side-question and split-pane composers',()=>{
   const context=vm.createContext({document:{querySelector:()=>null}});
   vm.runInContext(readFileSync(new URL('../lib/native-client.js',import.meta.url),'utf8'),context);
@@ -3289,4 +3711,46 @@ test('composer drafts keep list items on separate lines with their markers', () 
   vm.runInContext(readFileSync(new URL('../lib/native-client.js', import.meta.url), 'utf8'), context);
   assert.equal(context.__agyNativeAdapter.readComposerDraft(editor).text, 'Fix:\n- login\n- logout\n1. build\n2. test');
   context.__agyNativeAdapter.dispose();
+});
+
+test('Issue #872: a companion mod wrapping sidebarItems between syncs does not make the two wrappers call each other forever', () => {
+  const nativeFlat = args => args.groups.flatMap(g => [
+    { type: 'header', id: `header-${g.id}`, groupId: g.id },
+    ...g.items.map(it => ({ type: 'row', id: it.cascadeId, isIndented: true, groupId: g.id }))
+  ]);
+  const args = { groupBy: 'project', onlyShowFirstFewConvos: {}, groups: [
+    { id: 'p1', items: [{ cascadeId: 'c1' }, { cascadeId: 'c2' }, { cascadeId: 'c3' }] },
+    { id: 'remote', items: [{ cascadeId: 'r1' }] }
+  ] };
+  for (const scoped of [true, false]) {
+    const hooks = { s0d: nativeFlat };
+    const context = vm.createContext({
+      document: { querySelector: () => null },
+      __agyNativeBindings: { names: { sidebarItems: 's0d' } },
+      ...(scoped ? { __agyScopeHooks: hooks, __agyScopeOriginals: { s0d: nativeFlat } } : { s0d: nativeFlat })
+    });
+    const host = scoped ? hooks : context;
+    vm.runInContext(readFileSync(new URL('../lib/native-client.js', import.meta.url), 'utf8'), context);
+    const adapter = context.__agyNativeAdapter;
+    let modPrev;
+    const syncMod = () => {
+      if (host.s0d.__modWrapper) return;
+      modPrev = host.s0d;
+      const wrapped = a => modPrev({ ...a, groups: a.groups.filter(g => g.id !== 'remote') });
+      wrapped.__modWrapper = true;
+      host.s0d = wrapped;
+    };
+
+    adapter.setEnabled(true);
+    adapter.setSidebarProjectLimit(2);
+    for (let i = 0; i < 3; i++) {
+      syncMod();
+      adapter.setSidebarProjectLimit(2);
+      const items = host.s0d(args);
+      assert.deepEqual(Array.from(items.filter(x => x.type === 'row'), x => x.id), ['c1', 'c2']);
+      assert.equal(items.at(-1).label, 'See all (3)');
+    }
+    adapter.dispose();
+    assert.ok(Array.isArray(host.s0d(args)));
+  }
 });

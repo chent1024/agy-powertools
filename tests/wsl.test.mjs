@@ -8,6 +8,8 @@ import { join } from 'node:path';
 import {
   appendWslEnv,
   createWslCdpBridge,
+  hasLinuxDesktopAncestor,
+  isWindowsHostedWsl,
   isWslEnvironment,
   parseWslDriveMounts,
   resolveWindowsEnvVar,
@@ -63,6 +65,23 @@ test('WSL2 environment detection, WSLENV merging, path conversion, and CDP URL r
     rewriteCdpWebSocketUrl('ws://127.0.0.1:9999/devtools/page/ABC', 51234, 49001),
     'ws://127.0.0.1:9999/devtools/page/ABC'
   );
+});
+
+test('Issue #897: the Linux client running inside WSL is told apart from the Windows client backend', () => {
+  const tree = { 40: ['node', 30], 30: ['language_server', 20], 20: ['antigravity', 10], 10: ['init', 1] };
+  const probe = (procs, parentPid = 40) => hasLinuxDesktopAncestor({
+    parentPid,
+    readLink: path => `/opt/Antigravity/${procs[path.split('/')[2]][0]}`,
+    readFile: path => `Name:\tx\nPPid:\t${procs[path.split('/')[2]][1]}\n`
+  });
+  assert.equal(probe(tree), true);
+  assert.equal(probe({ ...tree, 20: ['sh', 10] }), false);
+  assert.equal(hasLinuxDesktopAncestor({ parentPid: 40, readLink() { throw Error('denied'); }, readFile: path => path.endsWith('comm') ? 'antigravity\n' : '' }), true);
+  assert.equal(hasLinuxDesktopAncestor({ parentPid: 40, readLink() { throw Error('gone'); }, readFile() { throw Error('gone'); } }), false);
+  const env = { WSL_DISTRO_NAME: 'Ubuntu-24.04', DISPLAY: ':0' };
+  assert.equal(isWindowsHostedWsl({ platform: 'linux', env, desktopAncestor: () => true }), false);
+  assert.equal(isWindowsHostedWsl({ platform: 'linux', env, desktopAncestor: () => false }), true);
+  assert.equal(isWindowsHostedWsl({ platform: 'win32', env, desktopAncestor: () => false }), false);
 });
 
 test('devToolsPortFile resolves Windows AppData path in WSL2 while preserving explicit overrides', () => {
@@ -317,6 +336,11 @@ test('launcher delegates Windows shortcuts and relaunch properly in WSL2 without
   const dir = mkdtempSync(join(tmpdir(), 'agy-wsl-launcher-'));
   try {
     assert.equal(isRemoteSshEnvironment({ platform: 'linux', env: { WSL_DISTRO_NAME: 'Ubuntu-24.04', ANTIGRAVITY_VSCODE_HOST: '1' }, wsl: true }), false);
+    // Issue #897: another computer connected to this WSL over SSH must not attach to the Windows window.
+    const sshIntoWsl = { WSL_DISTRO_NAME: 'Ubuntu-24.04', ANTIGRAVITY_VSCODE_HOST: '1', SSH_CONNECTION: '10.0.0.2 50000 10.0.0.3 22' };
+    assert.equal(isRemoteSshEnvironment({ platform: 'linux', env: sshIntoWsl }), true);
+    assert.equal(isRemoteSshEnvironment({ platform: 'linux', env: sshIntoWsl, wsl: true }), true);
+    assert.equal(isRemoteSshEnvironment({ platform: 'linux', env: { ...sshIntoWsl, WAYLAND_DISPLAY: 'wayland-0' } }), false);
 
     const psScripts = [];
     const cfg = configureLaunchers({

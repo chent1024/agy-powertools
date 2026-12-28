@@ -318,6 +318,46 @@ As extensões abaixo são mantidas e publicadas de forma independente por autore
 
 ## Registro de alterações
 
+### v2.20.26
+
+**Novidades**
+- **plugins** Adicionado o Token Stats, que detalha o uso de tokens, à lista de plugins complementares (PR #895)
+
+**Correções**
+- **overview** Corrigida uma área invisível, mas clicável, que ficava à direita após recolher a visão geral fixada com o atalho ou o botão (PR #889)
+- **overview** Corrigida a troca constante de posição dos cartões ao usar um plugin complementar que também adiciona cartões à visão geral (PR #887)
+- **quota** Corrigida a estimativa da cota semanal que podia permanecer em `-` após o uso em outro dispositivo (#896)
+- **wsl** Corrigido o desaparecimento repetido do contexto e da velocidade na janela do Windows quando outro computador se conecta ao WSL por SSH, ou quando a versão Linux do Antigravity é executada no WSL (#897)
+- **files** O motivo é informado quando um arquivo do Office fora da pasta do projeto atual não pode ser pré-visualizado (#829)
+
+### v2.20.25
+
+**Correções**
+- **subagents** Correção dos subagentes concluídos que continuavam esperando, ou esgotavam o tempo e perdiam o resultado, porque um programa iniciado por eles ainda estava em execução
+- **sidebar** Correção da alteração do número de conversas por projeto na barra lateral, que não tinha efeito no Antigravity 2.43 e posteriores (PR #880)
+
+### v2.20.24
+
+**Correções**
+- **quota** Correção das estimativas de cota que ainda podiam ficar muito altas após o início de um novo ciclo ou a restauração da cota no meio do ciclo (#885)
+- **updates** Correção do download de atualizações por proxy em algumas versões do Node.js. Se a atualização para esta versão ainda falhar, desative o proxy e tente novamente, ou instale manualmente (#886)
+- **proxy** Correção da conexão por proxy com endereços HTTPS informados como endereço IP (#874, PR #876)
+- **subagents** Correção dos subagentes do Codex que exibiam o uso total de uma execução como uso do contexto, podendo mostrar 100% por engano (#871)
+
+<details>
+<summary>v2.20.23 / v2.20.0</summary>
+
+### v2.20.23
+
+**Correções**
+- **quota** Correção das estimativas de cota muito altas ou exibidas como `-` depois que a cota é restaurada no meio do ciclo, como na redefinição de Natal (#862, #865)
+- **quota** Correção das estimativas altas demais quando a cota é descontada com alguns minutos de atraso e era confundida com uso em outro dispositivo (#857)
+- **compatibility** Correção do plugin que não aparecia e informava uma incompatibilidade falsa ao iniciar em computadores mais lentos (#858)
+- **fonts** Correção de um possível travamento ao arrastar a barra de rolagem da lista de fontes (#838)
+- **remote-control** Redução dos travamentos ao carregar mensagens antigas em conversas de outros dispositivos (#845)
+- **progress** Correção da lista de tarefas antiga e inacabada que continuava visível após o fim das respostas seguintes (#864)
+- **sync** Redução do tráfego da pasta de sincronização; históricos grandes são sincronizados com menos frequência (#850)
+
 ### v2.20.22
 
 **Correções**
@@ -341,9 +381,6 @@ As extensões abaixo são mantidas e publicadas de forma independente por autore
 - **overview** Correção do painel de visão geral que sumia ao mover a janela entre telas com escalas diferentes (PR #832)
 - **proxy** Correção de proxies somente com senha, que perdiam a senha e não conectavam após reiniciar pelo aplicativo (PR #827)
 - **subagents** Correção da reativação da conversa original quando outra conversa já havia assumido a espera por um subagente externo (#828)
-
-<details>
-<summary>v2.20.19 / v2.20.0</summary>
 
 ### v2.20.19
 

@@ -35,6 +35,8 @@ import {
   openLocalFile,
   copyLocalFile,
   readLocalFileForAttach,
+  statLocalComposerPaths,
+  readClipboardLocalFiles,
   parseFileUriAnchor,
   discoverOpenWithApps,
   openFileWithApp,
@@ -975,6 +977,132 @@ test('copyLocalFile on macOS surfaces launch errors, failed writes, and timeouts
     return child;
   }, 5), /操作超时/);
   assert.equal(killed, true);
+});
+
+test('statLocalComposerPaths and readClipboardLocalFiles distinguish folders and files across macOS, Windows, and Linux', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-composer-stat-'));
+  const subDir = join(dir, 'nested folder');
+  const filePath = join(dir, 'readme.md');
+  mkdirSync(subDir);
+  writeFileSync(filePath, 'hello world');
+  try {
+    const statted = await statLocalComposerPaths([
+      subDir,
+      pathToFileURL(subDir).href,
+      filePath,
+      join(dir, 'missing-entry'),
+      'relative/path',
+      '/bad/\x00/path'
+    ]);
+    assert.equal(statted.length, 3);
+    assert.equal(statted[0].isDirectory, true);
+    assert.equal(statted[0].exists, true);
+    assert.equal(statted[0].name, 'nested folder');
+    assert.equal(statted[1].isDirectory, false);
+    assert.equal(statted[1].exists, true);
+    assert.equal(statted[1].size, 11);
+    assert.equal(statted[2].exists, false);
+
+    // Mocked macOS NSPasteboard (including file:///.file/id=... resolved via filePathURL)
+    const macCalls = [];
+    const macResult = await readClipboardLocalFiles({
+      platform: 'darwin',
+      spawnProcess(cmd, args, opts) {
+        macCalls.push({ cmd, args, opts });
+        const child = new EventEmitter();
+        child.stdout = new EventEmitter();
+        child.stderr = new EventEmitter();
+        queueMicrotask(() => {
+          child.stdout.emit('data', JSON.stringify([subDir, filePath]));
+          child.emit('close', 0);
+        });
+        return child;
+      }
+    });
+    assert.equal(macCalls[0].cmd, 'osascript');
+    assert.equal(macCalls[0].args[0], '-l');
+    assert.equal(macCalls[0].args[1], 'JavaScript');
+    assert.ok(macCalls[0].args[3].includes('filePathURL'));
+    assert.ok(macCalls[0].args[3].includes('NSFilenamesPboardType'));
+    assert.deepEqual(macResult.entries.map(e => [e.name, e.isDirectory]), [
+      ['nested folder', true],
+      ['readme.md', false]
+    ]);
+
+    // Verify JXA script body executes with filePathURL resolution and NSFilenamesPboardType fallback
+    const jxaFn = runInNewContext(macCalls[0].args[3] + '\nrun', {
+      ObjC: { import() {}, unwrap: v => v },
+      $: Object.assign(v => v, {
+        NSPasteboardURLReadingFileURLsOnlyKey: 'only-file-urls',
+        NSFilenamesPboardType: 'NSFilenamesPboardType',
+        NSURL: { class: 'NSURL' },
+        NSArray: { arrayWithObject: x => [x] },
+        NSDictionary: { dictionaryWithObjectForKey: (v, k) => ({ [k]: v }) },
+        NSPasteboard: {
+          generalPasteboard: {
+            readObjectsForClassesOptions: () => ({
+              isNil: () => false,
+              count: 1,
+              objectAtIndex: () => ({
+                isNil: () => false,
+                filePathURL: { isNil: () => false, path: { isNil: () => false, toString: () => subDir } },
+                path: { isNil: () => false, toString: () => '/.file/id=123.456' }
+              })
+            })
+          }
+        }
+      })
+    });
+    assert.equal(jxaFn(), JSON.stringify([subDir]));
+
+    // Mocked Windows PowerShell -STA GetFileDropList
+    const winCalls = [];
+    const winResult = await readClipboardLocalFiles({
+      platform: 'win32',
+      spawnProcess(cmd, args) {
+        winCalls.push({ cmd, args });
+        const child = new EventEmitter();
+        child.stdout = new EventEmitter();
+        child.stderr = new EventEmitter();
+        queueMicrotask(() => {
+          child.stdout.emit('data', JSON.stringify(['C:\\Projects\\My Folder']));
+          child.emit('close', 0);
+        });
+        return child;
+      },
+      stat: async () => ({ isDirectory: () => true, size: 0 })
+    });
+    assert.equal(winCalls[0].cmd, 'powershell.exe');
+    assert.ok(winCalls[0].args.includes('-STA'));
+    assert.equal(winResult.entries.length, 1);
+    assert.equal(winResult.entries[0].isDirectory, true);
+    assert.equal(winResult.entries[0].uri, 'file:///c%3A/Projects/My%20Folder');
+
+    // Mocked Linux wl-paste fallback to xclip text/uri-list
+    const linuxCalls = [];
+    const linuxResult = await readClipboardLocalFiles({
+      platform: 'linux',
+      spawnProcess(cmd, args) {
+        linuxCalls.push({ cmd, args });
+        const child = new EventEmitter();
+        child.stdout = new EventEmitter();
+        child.stderr = new EventEmitter();
+        queueMicrotask(() => {
+          if (cmd === 'wl-paste') {
+            child.emit('close', 1);
+          } else {
+            child.stdout.emit('data', `# comment\n${pathToFileURL(subDir).href}\n`);
+            child.emit('close', 0);
+          }
+        });
+        return child;
+      }
+    });
+    assert.deepEqual(linuxCalls.map(c => c.cmd), ['wl-paste', 'xclip']);
+    assert.deepEqual(linuxResult.entries.map(e => [e.name, e.isDirectory]), [['nested folder', true]]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('isRemoteSshEnvironment detects headless SSH remote hosts without false positives on local desktop', () => {

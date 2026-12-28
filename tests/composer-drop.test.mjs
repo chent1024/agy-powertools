@@ -1032,7 +1032,7 @@ test('Issue #597: local paste aligns text/code/log files with native drag-drop @
   ]]);
   assert.equal(notices.length, 0, 'non-oversized local paste alignment must not emit the oversized-file toast');
 
-  // Pasting PDF, Office docs, and <= 20 MB images stays native (not intercepted)
+  // Antigravity attaches only the first pasted file, so several files are forwarded together as attachments
   const docAndMediaPaste = makePasteEvent({
     target: env.composerInput,
     files: [
@@ -1042,8 +1042,8 @@ test('Issue #597: local paste aligns text/code/log files with native drag-drop @
     ]
   });
   await env.fire('paste', docAndMediaPaste);
-  assert.equal(docAndMediaPaste.defaultPrevented, false);
-  assert.deepEqual(forwarded, []);
+  assert.equal(docAndMediaPaste.defaultPrevented, true);
+  assert.deepEqual(forwarded.splice(0), [['test-2mb.pdf', 'test-100kb.docx', 'shot.png']]);
   assert.deepEqual(referenced, []);
 
   // Mixed local paste splits text/log into @file mention and forwards image + PDF natively
@@ -1069,4 +1069,86 @@ test('Issue #597: local paste aligns text/code/log files with native drag-drop @
   });
   await env.fire('drop', localTextDrop);
   assert.equal(localTextDrop.defaultPrevented, false);
+});
+
+function planEnv({ copied = [], folders = [], attached = 0, local = true, ...options } = {}) {
+  const env = makeMockEnv();
+  const out = { attached: [], refs: [], text: [], notices: [], clipboardReads: 0 };
+  installComposerOversizedDrop(env.doc, {
+    nativeHandlesNonMediaOversized: () => local,
+    canInsertDirectory: () => local,
+    getAttachmentCount: () => attached,
+    statPaths: async paths => paths.map(path => ({ path, uri: composerPathToFileUri(path), isDirectory: folders.includes(path) })),
+    readClipboardFiles: async () => { out.clipboardReads++; return copied; },
+    insertText: (_, value) => out.text.push(value),
+    forwardNormalFiles: files => { out.attached.push(...files.map(file => file.name)); return { ok: true }; },
+    insertReferences: entries => { out.refs.push(...entries.map(entry => `${entry.isDirectory ? 'folder' : 'file'}:${entry.name}`)); },
+    notify: payload => out.notices.push(payload.tag),
+    ...options
+  });
+  return { out, async run(type, files, { text = '', types = ['Files'], items } = {}) {
+    const event = (type === 'paste' ? makePasteEvent : makeDropEvent)({ target: env.composerInput, files, types, items });
+    (event.clipboardData || event.dataTransfer).getData = mime => mime === 'text/plain' ? text : '';
+    await env.fire(type, event);
+    return event.defaultPrevented;
+  } };
+}
+const localFile = (name, type = '', size = 1000) => makeTrappedFile({ name, type, size, path: `/Users/alice/${name}` });
+const images = count => Array.from({ length: count }, (_, i) => localFile(`${i + 1}.png`, 'image/png'));
+
+test('PR #899: a single file, spreadsheet cells and web content stay with Antigravity', async () => {
+  const picture = makeTrappedFile({ name: 'image.png', type: 'image/png', size: 4000 });
+  for (const [files, options] of [
+    [[localFile('a.pdf', 'application/pdf')], {}],
+    [[localFile('a.png', 'image/png')], {}],
+    [[picture], {}],
+    [[picture], { text: 'Name\tQty\nApple\t3', types: ['text/plain', 'text/html', 'Files'] }],
+    [[], { text: 'plain words', types: ['text/plain'] }]
+  ]) {
+    const { out, run } = planEnv();
+    assert.equal(await run('paste', files, options), false);
+    assert.deepEqual(out, { attached: [], refs: [], text: [], notices: [], clipboardReads: 0 });
+  }
+});
+
+test('PR #899: files past the attachment limit become references and the rest stay attached', async () => {
+  for (const type of ['paste', 'drop']) {
+    const { out, run } = planEnv({ attached: 2 });
+    assert.equal(await run(type, images(5)), true);
+    assert.deepEqual(out.attached, ['1.png', '2.png', '3.png']);
+    assert.deepEqual(out.refs, ['file:4.png', 'file:5.png']);
+    assert.deepEqual(out.notices, [`agy-composer-limit-${type}`]);
+  }
+  const fits = planEnv();
+  assert.equal(await fits.run('drop', images(5)), false);
+  const cloud = planEnv({ local: false });
+  assert.equal(await cloud.run('paste', images(7)), false);
+});
+
+test('PR #899: pasted folders become folder references, including ones missing from the paste event', async () => {
+  const named = planEnv({ folders: ['/Users/alice/docs'] });
+  assert.equal(await named.run('paste', [localFile('docs'), localFile('a.png', 'image/png')]), true);
+  assert.deepEqual([named.out.refs, named.out.attached], [['folder:docs'], ['a.png']]);
+
+  const unknownFile = planEnv();
+  await unknownFile.run('paste', [localFile('drawing.psd')]);
+  assert.deepEqual([unknownFile.out.refs, unknownFile.out.attached], [[], ['drawing.psd']]);
+
+  const copied = [
+    { name: 'lib', path: '/Users/alice/lib', uri: 'file:///Users/alice/lib', isDirectory: true },
+    { name: 'a.png', path: '/Users/alice/a.png', uri: 'file:///Users/alice/a.png', isDirectory: false }
+  ];
+  const missing = planEnv({ copied });
+  await missing.run('paste', [localFile('a.png', 'image/png')], { text: 'lib\na.png', types: ['Files', 'text/plain'] });
+  assert.deepEqual([missing.out.refs, missing.out.attached, missing.out.text], [['folder:lib'], ['a.png'], []]);
+
+  // Nothing copied from the file manager: keep both the picture and the text.
+  const falseAlarm = planEnv();
+  await falseAlarm.run('paste', [makeTrappedFile({ name: 'image.png', type: 'image/png', size: 4000 })], { text: 'caption', types: ['Files', 'text/plain'] });
+  assert.deepEqual([falseAlarm.out.attached, falseAlarm.out.text], [['image.png'], ['caption']]);
+
+  let current = true;
+  const moved = planEnv({ canReplayFiles: () => () => current, statPaths: async () => { current = false; return []; } });
+  await moved.run('paste', [localFile('docs')]);
+  assert.deepEqual([moved.out.refs, moved.out.attached], [[], []], 'Nothing lands in another chat');
 });

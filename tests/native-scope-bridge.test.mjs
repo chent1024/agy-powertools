@@ -140,7 +140,7 @@ test('Antigravity 2.39.0 Closure-IIFE bridge: exports closure bindings, resolves
   assert.ok(extractedNames.includes('kS') && extractedNames.includes('hid') && extractedNames.includes('VId') && extractedNames.includes('m5c') && extractedNames.includes('hd'));
   const exported = await exportClosedBundleScope(client, { declaredNames: [...extractedNames, 'return', 'if', 'class', '__agyInternal'] });
   assert.equal(exported.ok, true);
-  assert.equal(exported.mode, 'callFrame');
+  assert.equal(exported.mode, 'scopes');
   assert.ok(exported.exported >= 25, `expected >=25 exported bindings, got ${exported.exported}`);
 
   // Also verify empty-declaredNames fallback path (Runtime.getProperties [[Scopes]])
@@ -152,7 +152,7 @@ test('Antigravity 2.39.0 Closure-IIFE bridge: exports closure bindings, resolves
   // Re-run callFrame path so __agyScopeExports comes from primary production path before resolving
   const primaryExported = await exportClosedBundleScope(client, { declaredNames: extractedNames });
   assert.equal(primaryExported.ok, true);
-  assert.equal(primaryExported.mode, 'callFrame');
+  assert.equal(primaryExported.mode, 'scopes');
 
   // 3. __agyResolveNativeBindings now succeeds with ZERO missing symbols
   const resolvedRes = await client.send('Runtime.evaluate', {
@@ -206,7 +206,7 @@ test('Antigravity 2.39.0 Closure-IIFE bridge: exports closure bindings, resolves
   // 6. Hot-reload / re-attach on the SAME window reuses originals (never fooled by trampolines) & reuses trampolines without re-pausing!
   const reExport = await exportClosedBundleScope(client, { declaredNames: extractedNames });
   assert.equal(reExport.ok, true);
-  assert.equal(reExport.mode, 'callFrame');
+  assert.equal(reExport.mode, 'scopes');
   const reResolve = await client.send('Runtime.evaluate', {
     expression: `(() => __agyResolveNativeBindings([]).names)()`,
     returnByValue: true
@@ -248,7 +248,7 @@ test('exportClosedBundleScope and installClosedBundleHooks degrade safely when a
   assert.deepEqual(hooked.hooked, []);
 });
 
-test('scope export falls back to Scopes after debugger setup errors and reports both failures', async t => {
+test('scope export reads the scopes without a debugger pause, falls back to the call frame and reports both failures (#858)', async t => {
   const { client, close } = await launchInspectChild(`
     (() => {
       function helper() { return 42; }
@@ -258,43 +258,41 @@ test('scope export falls back to Scopes after debugger setup errors and reports 
   `);
   t.after(close);
   const opts = { declaredNames: ['helper'] };
-  for (const failingMethod of ['Debugger.enable', 'Debugger.setBreakpoint']) {
+  const run = async ({ scopes = true, debug = true } = {}) => {
     const calls = [];
-    const failingClient = {
+    const wrapped = {
       onEvent: client.onEvent,
       async send(method, params) {
         calls.push(method);
-        if (method === 'Debugger.enable') assert.equal(params.maxScriptsCacheSize, 1);
-        if (method === failingMethod) throw new Error(`${method} unavailable`);
+        if (method === 'Debugger.enable') {
+          assert.equal(params.maxScriptsCacheSize, 1);
+          if (!debug) throw new Error('debugger setup failed');
+        }
+        if (!scopes && method === 'Runtime.evaluate' && params.expression.includes('createLazyFileRoute')) {
+          if (scopes === null) throw new Error('scopes lookup failed');
+          return { result: { value: null } };
+        }
         return client.send(method, params);
       }
     };
-    const result = await exportClosedBundleScope(failingClient, opts);
-    assert.equal(result.ok, true);
-    assert.equal(result.mode, 'scopes');
-    assert.equal(calls.filter(name => name === 'Debugger.disable').length, 1);
-    assert.equal(calls.includes('Debugger.resume'), false);
-    assert.equal(calls.filter(name => name === 'Runtime.getProperties').length, 3);
-    const check = await client.send('Runtime.evaluate', { expression: '__agyScopeExports.helper()', returnByValue: true });
-    assert.equal(check.result.value, 42);
-  }
+    return { calls, result: await exportClosedBundleScope(wrapped, opts) };
+  };
+  const helper = async () => (await client.send('Runtime.evaluate', { expression: '__agyScopeExports.helper()', returnByValue: true })).result.value;
 
-  const unavailable = (throwFallback) => ({
-    async send(method, params) {
-      if (method === 'Debugger.enable') throw new Error('debugger setup failed');
-      if (method === 'Runtime.evaluate' && params.expression.includes('createLazyFileRoute')) {
-        if (throwFallback) throw new Error('scopes lookup failed');
-        return { result: { value: null } };
-      }
-      return client.send(method, params);
-    }
-  });
-  assert.deepEqual(await exportClosedBundleScope(unavailable(false), opts), {
-    ok: false, exported: 0, reason: 'anchor_missing', fastPathError: 'debugger setup failed'
-  });
-  await assert.rejects(exportClosedBundleScope(unavailable(true), opts), error => {
+  const fast = await run();
+  assert.equal(fast.result.mode, 'scopes');
+  assert.equal(fast.calls.some(method => method.startsWith('Debugger.')), false);
+  assert.equal(await helper(), 42);
+
+  await client.send('Runtime.evaluate', { expression: 'delete globalThis.__agyScopeExports' });
+  const fallback = await run({ scopes: false });
+  assert.deepEqual([fallback.result.ok, fallback.result.mode], [true, 'callFrame']);
+  assert.equal(fallback.calls.filter(method => method === 'Debugger.disable').length, 1);
+  assert.equal(await helper(), 42);
+
+  await assert.rejects(run({ scopes: null, debug: false }), error => {
     assert.ok(error instanceof AggregateError);
-    assert.deepEqual(error.errors.map(item => item.message), ['debugger setup failed', 'scopes lookup failed']);
+    assert.deepEqual(error.errors.map(item => item.message), ['scopes lookup failed', 'debugger setup failed']);
     return true;
   });
 });
@@ -311,7 +309,7 @@ test('hook install rolls back failed prefetch and pause setup without losing a p
   `);
   t.after(close);
   const names = ['keep', 'prefetchRetry', 'pauseRetry'];
-  assert.equal((await exportClosedBundleScope(client, { declaredNames: names })).mode, 'callFrame');
+  assert.equal((await exportClosedBundleScope(client, { declaredNames: names })).mode, 'scopes');
   assert.deepEqual((await installClosedBundleHooks(client, ['keep'])).hooked, ['keep']);
 
   for (const [name, method] of [['prefetchRetry', 'Runtime.evaluate'], ['pauseRetry', 'Debugger.setBreakpoint']]) {
@@ -369,7 +367,7 @@ test('scope pause requires the resolved breakpoint coordinates or ID and resumes
     };
     const result = await exportClosedBundleScope(client, { declaredNames: ['helper'], pauseTimeoutMs: 200 });
     assert.equal(result.ok, matched);
-    if (!matched) assert.equal(result.fastPathError, 'pause_timeout');
+    if (!matched) assert.deepEqual([result.reason, result.fastPathError], ['pause_timeout', 'anchor_missing']);
     assert.equal(calls.filter(method => method === 'Debugger.evaluateOnCallFrame').length, Number(matched));
     assert.equal(calls.filter(method => method === 'Debugger.resume').length, Number(matched));
     assert.equal(calls.filter(method => method === 'Debugger.removeBreakpoint').length, 1);
@@ -430,7 +428,7 @@ test('startNativeIntegration exposes native.bridgeScope and native.installScopeH
   await bindingHandler({ method: 'Runtime.bindingCalled', params: { name: '__agyPowertoolsHost', executionContextId: 7, payload: JSON.stringify({ id: -102, method: 'native.installScopeHooks', names: ['hid'] }) } });
 
   assert.equal(replies.get(-101)?.error, undefined, 'native.bridgeScope must NOT be blocked when enabled === false');
-  assert.equal(replies.get(-101)?.reason, 'anchor_missing');
+  assert.equal(replies.get(-101)?.reason, 'createFileRoute_missing');
   assert.equal(replies.get(-102)?.error, undefined, 'native.installScopeHooks must NOT be blocked when enabled === false');
   assert.equal(replies.get(-102)?.ok, true);
 

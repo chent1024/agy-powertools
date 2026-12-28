@@ -318,6 +318,46 @@ The extensions below are maintained and published independently by community aut
 
 ## Changelog
 
+### v2.20.26
+
+**Features**
+- **plugins** Add Token Stats, which shows a breakdown of token usage, to the companion plugin list (PR #895)
+
+**Bug Fixes**
+- **overview** Fix an invisible but clickable area left on the right after collapsing a pinned Overview panel with the shortcut or button (PR #889)
+- **overview** Fix cards repeatedly changing position when used with a companion plugin that also adds cards to Overview (PR #887)
+- **quota** Fix the weekly quota estimate staying at `-` in some cases after quota was used on another device (#896)
+- **wsl** Fix context and speed repeatedly disappearing in the Windows window when another computer connects to WSL over SSH, or when the Linux version of Antigravity runs in WSL (#897)
+- **files** Explain why an Office file outside the current project folder cannot be previewed (#829)
+
+### v2.20.25
+
+**Bug Fixes**
+- **subagents** Fix finished subagents still waiting, or timing out and losing the result, because a program they started was still running
+- **sidebar** Fix changes to the number of conversations shown per project in the sidebar having no effect on Antigravity 2.43 and later (PR #880)
+
+### v2.20.24
+
+**Bug Fixes**
+- **quota** Fix quota estimates that could still be far too high after a new cycle starts or quota is restored mid-cycle (#885)
+- **updates** Fix updates failing to download through a proxy on some Node.js versions. If updating to this version still fails, turn the proxy off and try again, or install manually (#886)
+- **proxy** Fix HTTPS endpoints entered as an IP address failing to connect through a proxy (#874, PR #876)
+- **subagents** Fix Codex subagents showing the total usage of a run as context usage, which could read 100% (#871)
+
+<details>
+<summary>v2.20.23 / v2.20.0</summary>
+
+### v2.20.23
+
+**Bug Fixes**
+- **quota** Fix quota estimates becoming far too high or showing `-` after quota is restored mid-cycle, such as the Christmas reset (#862, #865)
+- **quota** Fix estimates that were too high when quota is charged a few minutes late, which was mistaken for usage on another device (#857)
+- **compatibility** Fix the plugin not appearing and reporting a false incompatibility after startup on slower computers (#858)
+- **fonts** Fix a possible freeze when dragging the scrollbar of the font list (#838)
+- **remote-control** Reduce loading stalls when reading older messages in conversations on other devices (#845)
+- **progress** Fix an old unfinished task list staying in Task Progress after later turns have ended (#864)
+- **sync** Reduce traffic to the sync folder; large histories now sync less often (#850)
+
 ### v2.20.22
 
 **Bug Fixes**
@@ -341,9 +381,6 @@ The extensions below are maintained and published independently by community aut
 - **overview** Fix the Overview panel disappearing after the window moves between displays with different scaling (PR #832)
 - **proxy** Fix password-only proxies losing their password and failing to connect after an in-app restart (PR #827)
 - **subagents** Fix the original conversation being woken when another conversation had taken over waiting on an external subagent (#828)
-
-<details>
-<summary>v2.20.19 / v2.20.0</summary>
 
 ### v2.20.19
 

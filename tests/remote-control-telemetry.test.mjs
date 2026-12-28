@@ -882,3 +882,56 @@ test('Issue #845: native-ui skips rc~ pointerdown/navigation prefetch and fetche
   for (let i = 0; i < 6; i++) await new Promise(resolve => setImmediate(resolve));
   assert.equal(fetchCalls.includes(otherRc), false);
 });
+
+test('Issue #845: scrolling back in a remote conversation releases the plugin read', async () => {
+  const streams = [], handlers = {};
+  const nativeState = {
+    conversationId: RC_ID, status: 2,
+    trajectorySlice: { stepsSlice: { startIndex: 0 }, stepsInSlice: [{ type: 14, status: 3, step: { case: 'userInput', value: { userResponse: 'Hi' } } }], generatorMetadatasInSlice: [] }
+  };
+  const nativeProvider = { getState: () => nativeState, onDidChange: () => ({ dispose() {} }) };
+  const service = {
+    forkConversation: async () => ({}),
+    createAgentStateProviderForConvo() {
+      const rec = { disposed: false };
+      streams.push(rec);
+      return { getState: () => null, onDidChange: () => ({ dispose() {} }), dispose: () => { rec.disposed = true; } };
+    }
+  };
+  const reduxStore = { getState: () => ({ trajectorySummaries: { summaries: { [RC_ID]: { status: 2, stepCount: 2 } } }, projects: { projects: {} } }), dispatch() {} };
+  const rootEl = { '__reactFiber$rc': {
+    tag: 10, type: {}, memoizedProps: { value: { cascadeContext: { state: { agentStateProvider: nativeProvider } } } },
+    return: { tag: 10, type: {}, memoizedProps: { value: { store: reduxStore } }, return: { tag: 10, type: {}, memoizedProps: { value: service }, return: null } }
+  } };
+  let now = 1_797_156_000_000;
+  class FakeDate extends Date { static now() { return now; } }
+  const document = {
+    querySelector: () => rootEl, querySelectorAll: () => [],
+    addEventListener: (type, fn) => { handlers[type] = fn; }, removeEventListener: type => { delete handlers[type]; }
+  };
+  const ctx = vm.createContext({ location: { pathname: `/c/${RC_ID}`, search: '' }, document, Date: FakeDate, setTimeout, clearTimeout });
+  vm.runInContext(clientSrc, ctx);
+  const adapter = ctx.__agyNativeAdapter;
+  const view = { scrollTop: 900, closest: selector => (selector.includes('conversation-view') ? view : null) };
+
+  adapter.ensureRemoteTrajectory(RC_ID);
+  assert.equal(streams.length, 1);
+  handlers.scroll({ target: view });
+  view.scrollTop = 950;
+  handlers.scroll({ target: view });
+  assert.equal(streams[0].disposed, false);
+
+  view.scrollTop = 400;
+  handlers.scroll({ target: view });
+  assert.equal(streams[0].disposed, true);
+  assert.ok(adapter.ensureRemoteTrajectory(RC_ID)?.data, 'numbers already read stay visible');
+  await adapter.fetchRemoteTrajectory(RC_SUB_ID);
+  assert.equal(streams.length, 1);
+
+  now += 21_000;
+  adapter.ensureRemoteTrajectory(RC_ID);
+  assert.equal(streams.length, 2);
+
+  adapter.dispose();
+  assert.equal(handlers.scroll, undefined);
+});

@@ -294,6 +294,11 @@ test('Issue #139: parseUpdateSteps parses JSON-string and Array payloads, maps a
     assert.equal(pCarryOver.stale,false);
     assert.equal(pCarryOver.total,2);
 
+    // Issue #864: an unfinished plan is left over once the next turn has ended or another turn has started.
+    const ended={stepIndexStart:20,status:'complete',startedAtMs:8000,completedAtMs:8500,toolCalls:[]};
+    assert.equal(readProgress(dir,'conv-carry',[ended],arraySteps,9000).stale,true);
+    assert.equal(readProgress(dir,'conv-carry',[{...ended,stepIndexStart:18,startedAtMs:7000,completedAtMs:7500},turn3],arraySteps,9000).stale,true);
+
     // 4b. Previous-turn update_steps where all items are done/skipped -> stale: true (hides cleanly on new turn)
     const doneSteps=[{
       step_index:15,
