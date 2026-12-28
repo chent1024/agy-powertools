@@ -4697,6 +4697,208 @@ test('Issue #871: a subagent without a measured context size shows neither 0% no
   assert.equal(popover.includes('剩余空间'), false);
 });
 
+test('SubagentWorkspaceView deduplicates live finalText against earlier steps and keeps running tool groups active', () => {
+  const commentary = '已核对阅读模块的 8 个清单服务。我会继续核对这些入口启动了哪些任务。';
+  const untruncatedStep = 'B'.repeat(20000);
+  const extendedFinal = untruncatedStep + '\nConclusion after tools.';
+  const truncatedStep = 'A'.repeat(65536);
+  const fullFinal = truncatedStep + 'TAIL_END';
+  const workers = [
+    {
+      sessionId: 'codex_running',
+      role: 'Codex Running Worker',
+      status: 'running',
+      phase: 'tool',
+      backend: 'codex',
+      model: 'gpt-6.2-astra',
+      permission: 'read-only',
+      turns: [{
+        id: 't-run',
+        prompt: 'Audit reader power',
+        status: 'running',
+        startedAt: Date.now() - 10_000,
+        finalText: commentary,
+        steps: [
+          { index: 1, thinking: '', text: commentary, toolCalls: [] },
+          {
+            index: 2,
+            thinking: '',
+            text: '',
+            toolCalls: [
+              { id: 'c1', name: 'run_command', args: { command: 'rg foo' }, ok: false, summary: 'exit 1' },
+              { id: 'c2', name: 'run_command', args: { command: 'rg bar' }, ok: true, summary: 'exit 0' }
+            ]
+          }
+        ]
+      }]
+    },
+    {
+      sessionId: 'codex_failed_after_tool',
+      role: 'Codex Failed After Tool',
+      status: 'failed',
+      phase: 'failed',
+      backend: 'codex',
+      model: 'gpt-6.2-astra',
+      permission: 'read-only',
+      turns: [{
+        id: 't-fail',
+        prompt: 'Audit reader power',
+        status: 'failed',
+        error: 'Timed out',
+        finalText: commentary,
+        steps: [
+          { index: 1, thinking: '', text: commentary, toolCalls: [] },
+          { index: 2, thinking: '', text: '', toolCalls: [{ id: 'c1', name: 'run_command', args: { command: 'rg foo' }, ok: false, summary: 'exit 1' }] }
+        ]
+      }]
+    },
+    {
+      sessionId: 'claude_joined',
+      role: 'Claude Multi-Block',
+      status: 'completed',
+      phase: 'completed',
+      backend: 'claude',
+      model: 'claude-sonnet-4.5',
+      permission: 'read-only',
+      turns: [{
+        id: 't-claude',
+        prompt: 'Check modules',
+        status: 'completed',
+        finalText: 'First block.\nSecond block.',
+        steps: [
+          { index: 1, thinking: '', text: 'First block.', toolCalls: [] },
+          { index: 2, thinking: '', text: 'Second block.', toolCalls: [] }
+        ]
+      }]
+    },
+    {
+      sessionId: 'claude_raw_ws',
+      role: 'Claude Multi-Block With Whitespace',
+      status: 'completed',
+      phase: 'completed',
+      backend: 'claude',
+      model: 'claude-sonnet-4.5',
+      permission: 'read-only',
+      turns: [{
+        id: 't-claude-ws',
+        prompt: 'Check modules',
+        status: 'completed',
+        finalText: 'First block.  \nSecond block.',
+        steps: [
+          { index: 1, thinking: '', text: 'First block.  ', toolCalls: [] },
+          { index: 2, thinking: '', text: 'Second block.', toolCalls: [] }
+        ]
+      }]
+    },
+    {
+      sessionId: 'codex_untruncated_prefix',
+      role: 'Codex Untruncated Prefix',
+      status: 'completed',
+      phase: 'completed',
+      backend: 'codex',
+      model: 'gpt-6.2-astra',
+      permission: 'read-only',
+      turns: [{
+        id: 't-untrunc',
+        prompt: 'Write report',
+        status: 'completed',
+        finalText: extendedFinal,
+        steps: [
+          { index: 1, thinking: '', text: untruncatedStep, toolCalls: [] }
+        ]
+      }]
+    },
+    {
+      sessionId: 'codex_truncated',
+      role: 'Codex Truncated Step',
+      status: 'completed',
+      phase: 'completed',
+      backend: 'codex',
+      model: 'gpt-6.2-astra',
+      permission: 'read-only',
+      turns: [{
+        id: 't-trunc',
+        prompt: 'Write full report',
+        status: 'completed',
+        finalText: fullFinal,
+        steps: [
+          { index: 1, thinking: '', text: truncatedStep, toolCalls: [] }
+        ]
+      }]
+    },
+    {
+      sessionId: 'api_distinct',
+      role: 'API Distinct Final',
+      status: 'completed',
+      phase: 'completed',
+      backend: 'api',
+      model: 'gpt-6.2-astra',
+      permission: 'read-only',
+      turns: [{
+        id: 't-distinct',
+        prompt: 'Summarize',
+        status: 'completed',
+        finalText: 'Reached maximum step limit (20) before final completion.',
+        steps: []
+      }]
+    }
+  ];
+  const byId = Object.fromEntries(workers.map(w => [w.sessionId, w]));
+  const ui = createPanelHarness(
+    null,
+    { enabled: true, language: 'zh-CN', externalSubagents: true },
+    {
+      externalWorkers: () => ({
+        active: [byId.codex_running],
+        recent: workers.slice(1)
+      }),
+      externalWorkerDetail: id => byId[id] || null
+    }
+  );
+
+  // 1. Running Codex turn: no duplicate final block, active tool group stays active without premature failed badge
+  const runTree = ui.renderSubagentWorkspace({ initialSessionId: 'codex_running' });
+  assert.equal(ui.find(runTree, 'agy-subws-final-0'), null, 'running turn must not duplicate earlier step text as finalText');
+  assert.equal(ui.findAll(runTree, n => n.props?.['data-testid']?.startsWith('agy-subws-step-text-')).length, 1);
+  assert.equal(ui.collectText(ui.find(runTree, 'agy-subws-step-text-0-0')).trim(), commentary);
+  const runToolGroup = ui.find(runTree, 'agy-subws-tool-group-0-tg-1');
+  assert.ok(runToolGroup, 'running tool group must render');
+  assert.equal(runToolGroup.props['data-active'], 'true', 'running tool group must stay active when finalText is stale commentary');
+  assert.equal(ui.collectText(runToolGroup).includes('项失败'), false, 'running tool group must not show completed failure badge');
+
+  // 2. Failed turn ending on a tool step: earlier step text matches finalText so no duplicate
+  const failTree = ui.renderSubagentWorkspace({ initialSessionId: 'codex_failed_after_tool' });
+  assert.equal(ui.find(failTree, 'agy-subws-final-0'), null, 'failed turn ending on a tool step must not duplicate earlier text');
+  const failToolGroup = ui.find(failTree, 'agy-subws-tool-group-0-tg-1');
+  assert.equal(failToolGroup.props['data-active'], 'false');
+  assert.equal(ui.collectText(failToolGroup).includes('1 项失败'), true);
+
+  // 3. Claude multi-block turn where finalText equals newline-joined steps (trimmed and raw whitespace)
+  const claudeTree = ui.renderSubagentWorkspace({ initialSessionId: 'claude_joined' });
+  assert.equal(ui.find(claudeTree, 'agy-subws-final-0'), null, 'joined multi-block finalText must not duplicate step blocks');
+  const claudeWsTree = ui.renderSubagentWorkspace({ initialSessionId: 'claude_raw_ws' });
+  assert.equal(ui.find(claudeWsTree, 'agy-subws-final-0'), null, 'raw whitespace-preserving joined finalText must not duplicate step blocks');
+
+  // 4. Untruncated 20 KB step that is a prefix of a longer finalText stays untouched and finalText still renders
+  const untruncTree = ui.renderSubagentWorkspace({ initialSessionId: 'codex_untruncated_prefix' });
+  assert.equal(ui.collectText(ui.find(untruncTree, 'agy-subws-step-text-0-0')), untruncatedStep);
+  const untruncFinalNode = ui.find(untruncTree, 'agy-subws-final-0');
+  assert.ok(untruncFinalNode, 'untruncated prefix must still render agy-subws-final-0');
+  assert.equal(ui.collectText(untruncFinalNode).includes('Conclusion after tools.'), true);
+  assert.equal(ui.collectText(untruncFinalNode).startsWith(untruncatedStep), true);
+
+  // 5. Truncated 64 KB step text replaced in place with full finalText (single render, no tail loss)
+  const truncTree = ui.renderSubagentWorkspace({ initialSessionId: 'codex_truncated' });
+  assert.equal(ui.find(truncTree, 'agy-subws-final-0'), null, 'truncated step matched by full finalText must not render twice');
+  assert.equal(ui.collectText(ui.find(truncTree, 'agy-subws-step-text-0-0')), fullFinal);
+
+  // 6. Distinct finalText with no matching step text still renders
+  const distinctTree = ui.renderSubagentWorkspace({ initialSessionId: 'api_distinct' });
+  const distinctFinal = ui.find(distinctTree, 'agy-subws-final-0');
+  assert.ok(distinctFinal, 'distinct finalText must render');
+  assert.equal(ui.collectText(distinctFinal).trim(), 'Reached maximum step limit (20) before final completion.');
+});
+
 test('Powertools Subagents Context Ring, Context/Speed popovers, Codex terminal resume copy, and dynamic Codex catalog + per-model effort UI', async () => {
   const changes = [];
   const clipboardWrites = [];
