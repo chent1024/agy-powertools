@@ -1080,6 +1080,11 @@ test('stage updates compose with context limits, show live updates and fold them
   assert.equal(config.plannerConfig.noToolExplanation,false);
   assert.equal(config.checkpointConfig.maxTokenLimit,1000000);
   assert.deepEqual(Array.from(config.plannerConfig.promptSectionCustomizationConfig.appendPromptSections,p=>p.title),['existing','powertools_stage_updates']);
+  const stagePrompt=config.plannerConfig.promptSectionCustomizationConfig.appendPromptSections[1].content;
+  assert.match(stagePrompt,/update_steps/);
+  assert.match(stagePrompt,/1-2 step/);
+  assert.match(stagePrompt,/continue executing/);
+  assert.doesNotMatch(stagePrompt,/Before the first substantial tool action/);
   assert.equal(base.plannerConfig.noToolExplanation,true);
   assert.equal(base.plannerConfig.promptSectionCustomizationConfig.appendPromptSections.length,1);
   const content=context.Yyc({groups:[modelText],running:true}).body;
