@@ -599,6 +599,31 @@ test('verified update installs in a sandbox; bad downloads leave the existing ve
   }finally{s.clean();}
 });
 
+test('Issue #910: a component folder held by another program does not undo the installation', async t => {
+  const s = sandbox();
+  t.after(s.clean);
+  createSettingsStore(s.paths.data).set({ externalSubagents: false, responseBranch: true });
+  const skills = join(s.paths.installed, 'skills');
+  const original_ = fs.rmdirSync;
+  let blocked = 0;
+  t.mock.method(fs, 'rmdirSync', (path, ...rest) => {
+    if (resolve(String(path)) === resolve(skills)) { blocked++; throw Object.assign(Error('EBUSY: resource busy or locked'), { code: 'EBUSY' }); }
+    return original_(path, ...rest);
+  });
+  syncBuiltinESMExports();
+  try {
+    await installPlugin({ bundle: original, home: s.home, stop });
+    await installPlugin({ bundle: newer, home: s.home, stop });
+  } finally {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  }
+  assert.ok(blocked > 0);
+  assert.equal(JSON.parse(readFileSync(join(s.paths.installed, 'plugin.json'), 'utf8')).version, newer.version);
+  assert.equal(existsSync(join(skills, 'branch-session', 'SKILL.md')), true);
+  assert.equal(existsSync(join(skills, 'external-subagent', 'SKILL.md')), false);
+});
+
 test('install still protects ancestor Git repositories and worktrees', async t => {
   for (const kind of ['repository', 'worktree']) {
     await t.test(kind, async t => {

@@ -318,6 +318,14 @@ Die folgenden Erweiterungen werden unabhängig von Community-Autoren gepflegt un
 
 ## Changelog
 
+### v2.20.27
+
+**Fehlerbehebungen**
+- **update** Behoben, dass In-App-Updates unter Windows fehlschlugen und zur alten Version zurückkehrten, wenn ein anderes Programm den Plugin-Ordner verwendet. Schlägt auch das Update auf diese Version fehl, bitte einmal manuell installieren (#910)
+- **accounts** Behoben, dass das Konto teilweise nicht automatisch gewechselt wurde, wenn die Meldung über das aufgebrauchte Kontingent nicht auf Englisch war
+- **subagents** Zu klein angezeigte Kontextlänge von Kimi K3, GLM-5.4, MiniMax M4 und Qwen4 behoben, die auch zu früher Komprimierung führen konnte (#912)
+- **subagents** Behoben, dass die Subagent-Modelle eines Begleit-Plugins nicht geladen wurden, wenn das Plugin langsam startet (#909)
+
 ### v2.20.26
 
 **Neue Funktionen**
@@ -336,6 +344,9 @@ Die folgenden Erweiterungen werden unabhängig von Community-Autoren gepflegt un
 - **subagents** Fertige Subagenten warten nicht mehr weiter oder verlieren ihr Ergebnis durch Zeitüberschreitung, nur weil ein von ihnen gestartetes Programm noch läuft
 - **sidebar** Änderungen an der Anzahl der Unterhaltungen pro Projekt in der Seitenleiste wirken unter Antigravity 2.43 und neuer wieder (PR #880)
 
+<details>
+<summary>v2.20.24 / v2.20.0</summary>
+
 ### v2.20.24
 
 **Fehlerbehebungen**
@@ -343,9 +354,6 @@ Die folgenden Erweiterungen werden unabhängig von Community-Autoren gepflegt un
 - **updates** Updates lassen sich mit einigen Node.js-Versionen wieder über einen Proxy herunterladen. Falls das Update auf diese Version noch fehlschlägt, den Proxy vorübergehend ausschalten und erneut versuchen oder manuell installieren (#886)
 - **proxy** Als IP-Adresse eingetragene HTTPS-Endpunkte sind über einen Proxy wieder erreichbar (#874, PR #876)
 - **subagents** Codex-Subagenten zeigen den Gesamtverbrauch eines Laufs nicht mehr als Kontextnutzung an, was fälschlich 100 % ergeben konnte (#871)
-
-<details>
-<summary>v2.20.23 / v2.20.0</summary>
 
 ### v2.20.23
 

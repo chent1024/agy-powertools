@@ -3270,6 +3270,24 @@ test('executionState ignores only generation errors known to precede the active 
   assert.equal(errorFor(undefined), 'HTTP 429');
 });
 
+test('executionState reports a used up quota from the reason code in any message language', () => {
+  const details = reason => `HTTP 429 Too Many Requests {"error":{"details":[{"reason": "${reason}"}],"status": "RESOURCE_EXHAUSTED"}}`;
+  let error;
+  const state = { conversationId: 'current', status: 1, turns: [{ startStepIndex: 0 }], get trajectorySlice() {
+    return { stepsSlice: { startIndex: 0 }, stepsInSlice: [{ step: { case: 'userInput' }, status: 3 }, { step: { case: 'errorMessage', value: { error } }, status: 3 }] };
+  } };
+  const value = { cascadeContext: { state: { agentStateProvider: { getState: () => state } } } };
+  const element = { '__reactFiber$fixture': { tag: 10, type: {}, memoizedProps: { value }, return: null } };
+  const context = vm.createContext({ document: { querySelector: () => element, querySelectorAll: () => [element] } });
+  vm.runInContext(readFileSync(new URL('../lib/native-client.js', import.meta.url), 'utf8'), context);
+  const live = () => context.__agyNativeAdapter.executionState('current').live;
+  error = { userErrorMessage: '个人限额已达上限。', shortError: 'RESOURCE_EXHAUSTED (code 429): 个人限额已达上限。', fullError: details('QUOTA_EXHAUSTED') };
+  assert.equal(live().errorText, '个人限额已达上限。');
+  assert.equal(live().quotaExhausted, true);
+  error = { userErrorMessage: '请求过于频繁', fullError: details('RATE_LIMIT_EXCEEDED') };
+  assert.equal(live().quotaExhausted, undefined);
+});
+
 test('executionState handles turnHasLiveStep, modifiedResponse, latestExecutorTerminationReason, and staleNotFullyIdle suppression', () => {
   const summaries = {
     'main-conv': {

@@ -318,6 +318,14 @@ Các tiện ích dưới đây do tác giả cộng đồng duy trì và phát h
 
 ## Lịch sử phiên bản
 
+### v2.20.27
+
+**Sửa lỗi**
+- **update** Sửa lỗi cập nhật trong ứng dụng trên Windows thất bại và quay về phiên bản cũ khi chương trình khác đang dùng thư mục plugin. Nếu cập nhật lên phiên bản này vẫn thất bại, hãy cài đặt thủ công một lần (#910)
+- **accounts** Sửa lỗi tài khoản có thể không tự động chuyển khi thông báo hết hạn mức không phải tiếng Anh
+- **subagents** Sửa lỗi độ dài ngữ cảnh của Kimi K3, GLM-5.4, MiniMax M4 và Qwen4 hiển thị quá nhỏ và có thể bị nén quá sớm (#912)
+- **subagents** Sửa lỗi không tải được danh sách mô hình tác tử phụ của plugin đồng hành khi plugin khởi động chậm (#909)
+
 ### v2.20.26
 
 **Tính năng mới**
@@ -336,6 +344,9 @@ Các tiện ích dưới đây do tác giả cộng đồng duy trì và phát h
 - **subagents** Sửa lỗi tác nhân phụ đã xong vẫn tiếp tục chờ, thậm chí hết thời gian và mất kết quả, vì chương trình do nó khởi chạy vẫn đang chạy
 - **sidebar** Sửa lỗi thay đổi số cuộc trò chuyện hiển thị cho mỗi dự án ở thanh bên không có tác dụng trên Antigravity 2.43 trở lên (PR #880)
 
+<details>
+<summary>v2.20.24 / v2.20.0</summary>
+
 ### v2.20.24
 
 **Sửa lỗi**
@@ -343,9 +354,6 @@ Các tiện ích dưới đây do tác giả cộng đồng duy trì và phát h
 - **updates** Sửa lỗi không tải được bản cập nhật qua proxy trên một số phiên bản Node.js. Nếu cập nhật lên phiên bản này vẫn thất bại, hãy tạm tắt proxy rồi thử lại hoặc cài đặt thủ công (#886)
 - **proxy** Sửa lỗi không kết nối được qua proxy tới địa chỉ HTTPS nhập bằng địa chỉ IP (#874, PR #876)
 - **subagents** Sửa lỗi tác nhân phụ Codex hiển thị tổng mức dùng của cả lượt chạy như mức chiếm ngữ cảnh, có thể báo sai 100% (#871)
-
-<details>
-<summary>v2.20.23 / v2.20.0</summary>
 
 ### v2.20.23
 

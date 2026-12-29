@@ -15979,6 +15979,15 @@ test('Issue #250: autoSwitchQuotaGroup filters both 5% forced verification and d
     await fast.tick(1000, false, { turnStartStepIndex: 6, live: { genError: 'You have exhausted your capacity on this model. Resets in 3h.' } });
     assert.equal(fast.candidateCalls.length, 1);
 
+    // The refusal is recognized by its reason code when the message is in another language.
+    const localized = { errorText: '个人限额已达上限。请升级您的订阅以提高限额。', quotaExhausted: true };
+    const chinese = await createHarness({ geminiFrac: 0.4 });
+    await chinese.tick(1000, true, { turnStartStepIndex: 4 });
+    chinese.setQuotas({ gemini: 0.0088 });
+    await chinese.tick(1000, false, { turnStartStepIndex: 4, live: localized });
+    assert.equal(forced(chinese), 1);
+    assert.equal(chinese.candidateCalls.length, 1);
+
     // Low quota without an error, a refusal with plenty of quota, another kind of error, and an old failed turn do not switch.
     for (const [geminiFrac, turns] of [
       [0.03, [[true, { turnStartStepIndex: 4 }], [false, { turnStartStepIndex: 4 }]]],

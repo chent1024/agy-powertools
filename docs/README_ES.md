@@ -318,6 +318,14 @@ Las extensiones siguientes son mantenidas y publicadas de forma independiente po
 
 ## Registro de cambios
 
+### v2.20.27
+
+**Correcciones**
+- **update** Se corrigen las actualizaciones en la aplicación que en Windows fallaban y volvían a la versión anterior cuando otro programa usa la carpeta del plugin. Si la actualización a esta versión también falla, instálala manualmente una vez (#910)
+- **accounts** Se corrige que la cuenta a veces no cambiara automáticamente cuando el mensaje de cuota agotada no está en inglés
+- **subagents** Se corrige la longitud de contexto demasiado pequeña de Kimi K3, GLM-5.4, MiniMax M4 y Qwen4, que también podía compactar la conversación demasiado pronto (#912)
+- **subagents** Se corrige que no se cargaran los modelos de subagentes de un plugin complementario cuando este tarda en iniciarse (#909)
+
 ### v2.20.26
 
 **Novedades**
@@ -336,6 +344,9 @@ Las extensiones siguientes son mantenidas y publicadas de forma independiente po
 - **subagents** Se corrige que los subagentes ya terminados siguieran esperando, o agotaran el tiempo y perdieran el resultado, porque un programa que habían iniciado seguía en marcha
 - **sidebar** Se corrige que cambiar el número de conversaciones por proyecto en la barra lateral no tuviera efecto en Antigravity 2.43 y posteriores (PR #880)
 
+<details>
+<summary>v2.20.24 / v2.20.0</summary>
+
 ### v2.20.24
 
 **Correcciones**
@@ -343,9 +354,6 @@ Las extensiones siguientes son mantenidas y publicadas de forma independiente po
 - **updates** Se corrige la descarga de actualizaciones a través de un proxy con algunas versiones de Node.js. Si la actualización a esta versión sigue fallando, desactiva el proxy e inténtalo de nuevo, o instálala manualmente (#886)
 - **proxy** Se corrige la conexión a través de un proxy con direcciones HTTPS escritas como dirección IP (#874, PR #876)
 - **subagents** Se corrige que los subagentes de Codex mostraran el uso total de una ejecución como uso del contexto, a veces con un 100 % erróneo (#871)
-
-<details>
-<summary>v2.20.23 / v2.20.0</summary>
 
 ### v2.20.23
 

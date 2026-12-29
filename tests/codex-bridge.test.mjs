@@ -1,3 +1,4 @@
+import { estimateModelContextWindow } from '../lib/model-context.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
@@ -1464,6 +1465,14 @@ test('inferContextWindowLimit resolves prefixed and case-varied model slugs cons
   assert.equal(inferContextWindowLimit('cpa/GPT-4.1'), 1_000_000);
   assert.equal(inferContextWindowLimit('google/Gemini-2.5-Pro'), 1_000_000);
   assert.equal(inferContextWindowLimit('codex::deepseek/DeepSeek-V4-Chat'), 1_000_000);
+  for (const model of ['opencode/Kimi-K3.1-Pro', 'kimi-k3.2-flash', 'z-ai/glm-5.4', 'MiniMax-M4', 'qwen/qwen4-max']) {
+    assert.equal(inferContextWindowLimit(model), 1_000_000, model);
+    assert.equal(estimateModelContextWindow(model), 1_000_000, model);
+  }
+  for (const [model, limit] of [['kimi-k2.5', 200_000], ['glm-5.3', 200_000], ['qwen3-max', 200_000], ['minimax-m2.7', 128_000]]) {
+    assert.equal(inferContextWindowLimit(model), limit, model);
+    assert.equal(estimateModelContextWindow(model), limit, model);
+  }
   assert.equal(inferContextWindowLimit('deepseek/deepseek-v40'), 128_000);
   assert.equal(inferContextWindowLimit('anthropic/Claude-Sonnet-4'), 200_000);
 });

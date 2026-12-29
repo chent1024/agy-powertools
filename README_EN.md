@@ -318,6 +318,14 @@ The extensions below are maintained and published independently by community aut
 
 ## Changelog
 
+### v2.20.27
+
+**Bug Fixes**
+- **update** Fix in-app updates on Windows failing and returning to the old version when another program is using the plugin folder. If updating to this version still fails, install it manually once (#910)
+- **accounts** Fix accounts sometimes not switching automatically when the message about used up quota is not in English
+- **subagents** Fix the context length of Kimi K3, GLM-5.4, MiniMax M4 and Qwen4 shown too small, which could also compact the conversation too early (#912)
+- **subagents** Fix subagent models from a companion plugin not loading when the plugin starts slowly (#909)
+
 ### v2.20.26
 
 **Features**
@@ -336,6 +344,9 @@ The extensions below are maintained and published independently by community aut
 - **subagents** Fix finished subagents still waiting, or timing out and losing the result, because a program they started was still running
 - **sidebar** Fix changes to the number of conversations shown per project in the sidebar having no effect on Antigravity 2.43 and later (PR #880)
 
+<details>
+<summary>v2.20.24 / v2.20.0</summary>
+
 ### v2.20.24
 
 **Bug Fixes**
@@ -343,9 +354,6 @@ The extensions below are maintained and published independently by community aut
 - **updates** Fix updates failing to download through a proxy on some Node.js versions. If updating to this version still fails, turn the proxy off and try again, or install manually (#886)
 - **proxy** Fix HTTPS endpoints entered as an IP address failing to connect through a proxy (#874, PR #876)
 - **subagents** Fix Codex subagents showing the total usage of a run as context usage, which could read 100% (#871)
-
-<details>
-<summary>v2.20.23 / v2.20.0</summary>
 
 ### v2.20.23
 
