@@ -269,6 +269,22 @@ test('XLSX validates every compressed entry and inflates each exactly once', t =
   }
 });
 
+test('parseDelimitedBuffer ignores separators on continuation lines of quoted fields', () => {
+  for (const [delimiter, other] of [[';', ','], [',', ';']]) {
+    const parts = ['bolts', 'nuts', 'caps', 'pins', 'clips', 'washers', 'hooks', 'rings'].join(other);
+    const csv = [
+      ['Item', 'Notes', 'Qty'],
+      ['Kit', '"Parts\r\n' + parts + '"', '12'],
+      ['Box', 'Spare', '3']
+    ].map(row => row.join(delimiter)).join('\r\n');
+    const parsed = parseDelimitedBuffer(Buffer.from(csv));
+    assert.equal(parsed.delimiter, delimiter);
+    assert.equal(parsed.totalCols, 3);
+    assert.equal(parsed.rows[1].cells[1].v, 'Parts\r\n' + parts);
+    assert.equal(parsed.rows[1].cells[2].v, '12');
+  }
+});
+
 test('parseDelimitedBuffer handles BOM, semicolon delimiter, quoted newlines, and escaping', () => {
   const csv = '\uFEFF"Name";"Notes"\r\n"Alice";"Line 1\n""Quoted"""\r\n"Bob";"123"';
   const parsed = parseDelimitedBuffer(Buffer.from(csv, 'utf8'), { ext: '.csv' });

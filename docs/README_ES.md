@@ -198,6 +198,13 @@ sh ./install.sh
 
 Reinstalar conserva los ajustes guardados y no cierra Antigravity por la fuerza. Reinicia Antigravity cuando termines tu tarea; **Powertools** aparecerá en la barra lateral izquierda. En macOS, abrir la aplicación original reinicia automáticamente una vez con el parámetro de depuración cuando es necesario, o puedes crear una aplicación de inicio directo en `~/Applications/Antigravity (Powertools).app` desde Configuración (si se fija en el Dock, la aplicación original firmada se abre como un icono separado del Dock por la coincidencia de identificador de paquete de macOS; elimina el lanzador en cualquier momento desde **Configuración -> Sistema** o moviéndolo a la Papelera).
 
+**Si Antigravity no puede conectarse en el primer inicio y Powertools no aparece** (sin TUN ni proxy del sistema): Antigravity desactiva los complementos sin conexión. En Windows, cierra Antigravity por completo y ejecuta esto en PowerShell con tu puerto. Después, activa el proxy integrado en los ajustes de cuenta y red de Powertools.
+
+```powershell
+$env:HTTP_PROXY = $env:HTTPS_PROXY = 'http://127.0.0.1:7890'
+Start-Process "$env:LOCALAPPDATA\Programs\antigravity\Antigravity.exe" -ArgumentList '--proxy-server=http://127.0.0.1:7890'
+```
+
 ### Actualizaciones y desinstalación
 
 - **Actualizaciones dentro de la app**: Abre **Powertools -> Configuración -> Acerca de -> Buscar actualizaciones** y haz clic en **Instalar actualización**. Los paquetes se verifican con SHA-256 y se revierten automáticamente si el inicio falla.
@@ -318,6 +325,30 @@ Las extensiones siguientes son mantenidas y publicadas de forma independiente po
 
 ## Registro de cambios
 
+### v2.20.29
+
+**Novedades**
+- **plugins** Se añaden al directorio de complementos Mobile Web (usar Antigravity del ordenador desde el navegador del móvil) y ZMemory (memoria del proyecto en Markdown) (PR #863, PR #931)
+
+**Correcciones**
+- **context** Se corrige que faltaran las categorías de contexto y que la velocidad pudiera quedarse en una solicitud antigua al ver una conversación de otro ordenador (#936)
+- **sidebar** Se corrige que la tarjeta propia de Antigravity se viera un instante detrás de la tarjeta de la barra lateral (#938)
+- **requests** Se corrigen los textos superpuestos en la tabla de solicitudes en algunos idiomas (#939, PR #940)
+- **files** Se corrige que la vista previa de CSV separara mal las columnas cuando una celda contiene saltos de línea (PR #935)
+
+### v2.20.28
+
+**Novedades**
+- **plugins** Se añade Family Usage al directorio de complementos. Reúne el uso de los dispositivos de un grupo familiar (PR #925)
+
+**Correcciones**
+- **accounts** Se corrige que el cambio automático de cuenta no hiciera nada al terminar la cuenta atrás, sin explicación, si había otras conversaciones en curso. Ahora indica que está esperando y cambia cuando terminan
+- **accounts** El cambio automático tiene en cuenta la cuota de 5 horas, la semanal y el plan, en lugar de elegir una cuenta con poca cuota semanal porque la de 5 horas es algo mayor
+- **proxy** Se corrige que un solo tiempo de espera agotado del proxy interrumpiera la tarea de un subagente. Ahora el paso se reintenta automáticamente (#914)
+- **files** Se corrige que en Windows la ventana del editor quedara a veces oculta al abrir un archivo en VS Code u otro editor (#927, PR #932)
+- **wsl** Se corrige que en WSL la opción de abrir la carpeta de un archivo abriera siempre Documentos (#929)
+- **macos** Se corrige que los reinicios automáticos en macOS y Linux cerraran a veces una ventana recién abierta (#934)
+
 ### v2.20.27
 
 **Correcciones**
@@ -325,6 +356,9 @@ Las extensiones siguientes son mantenidas y publicadas de forma independiente po
 - **accounts** Se corrige que la cuenta a veces no cambiara automáticamente cuando el mensaje de cuota agotada no está en inglés
 - **subagents** Se corrige la longitud de contexto demasiado pequeña de Kimi K3, GLM-5.4, MiniMax M4 y Qwen4, que también podía compactar la conversación demasiado pronto (#912)
 - **subagents** Se corrige que no se cargaran los modelos de subagentes de un plugin complementario cuando este tarda en iniciarse (#909)
+
+<details>
+<summary>v2.20.26 / v2.20.0</summary>
 
 ### v2.20.26
 
@@ -343,9 +377,6 @@ Las extensiones siguientes son mantenidas y publicadas de forma independiente po
 **Correcciones**
 - **subagents** Se corrige que los subagentes ya terminados siguieran esperando, o agotaran el tiempo y perdieran el resultado, porque un programa que habían iniciado seguía en marcha
 - **sidebar** Se corrige que cambiar el número de conversaciones por proyecto en la barra lateral no tuviera efecto en Antigravity 2.43 y posteriores (PR #880)
-
-<details>
-<summary>v2.20.24 / v2.20.0</summary>
 
 ### v2.20.24
 

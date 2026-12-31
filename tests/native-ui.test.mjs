@@ -2955,6 +2955,9 @@ test('native-ui auto-switch resets switchingInProgress when relaunching is false
   for (const fn of now1.listeners.get('click') || []) fn();
   await new Promise(r => setImmediate(r));
   assert.equal(switchedCalls.length, 0);
+  const waitingNotice = () => body.children.find(c => c.dataset?.testid === 'agy-autoswitch-waiting' && c.isConnected);
+  assert.equal(banner1.isConnected, false);
+  assert.ok(waitingNotice(), 'the switch must say that it waits for the running conversation');
 
   // 2. Resume after background task ends -> must pass 'claude' (NOT '') to accounts.autoSwitchCandidate!
   runningIds = [];
@@ -2963,6 +2966,7 @@ test('native-ui auto-switch resets switchingInProgress when relaunching is false
   await new Promise(r => setImmediate(r));
   await new Promise(r => setImmediate(r));
   assert.equal(candidateGroupKeys.at(-1), 'claude', 'deferred auto-switch must preserve depletedGroupKey');
+  assert.equal(waitingNotice(), undefined);
 
   // 3. Switch returns unchanged / relaunching: false without manualRestartRequired -> MUST NOT wedge switchingInProgress!
   const banner2 = body.children.find(c => c.dataset?.testid === 'agy-autoswitch-banner' && c.isConnected);
@@ -15786,7 +15790,7 @@ test('Issue #250: autoSwitchQuotaGroup filters both 5% forced verification and d
     p.context.clearInterval = id => intervals.delete(id);
     const findInterval = ms => [...intervals.values()].find(i => i.ms === ms);
     const createElement = p.document.createElement;
-    p.document.createElement = () => Object.assign(createElement(), { style: {} });
+    p.document.createElement = () => Object.assign(createElement(), { style: {}, addEventListener(type, fn) { this['on' + type] = fn; } });
     let execState = { conversationId: 'conv-qgroup', status: 1 };
     let fakeNow = 1_795_700_000_000;
     let curModel = model;
@@ -15864,6 +15868,10 @@ test('Issue #250: autoSwitchQuotaGroup filters both 5% forced verification and d
       countdownRunning: () => Boolean(findInterval(1000)),
       refreshQuotas: () => env.refreshAccountQuotas(),
       setMode: mode => env.change({ autoSwitchQuotaGroup: mode }),
+      setEnabled: value => env.change({ autoSwitchAccount: value }),
+      setRunning: ids => { p.context.__agyNativeAdapter.runningConversationIds = () => ids; },
+      clickCancel: () => p.nodes.findLast(node => node.dataset.testid === 'agy-autoswitch-cancel').onclick(),
+      waiting: () => p.nodes.find(node => node.dataset.testid === 'agy-autoswitch-waiting' && node.isConnected),
       async releaseCandidate() {
         replyToCandidate();
         await flush();
@@ -15947,6 +15955,42 @@ test('Issue #250: autoSwitchQuotaGroup filters both 5% forced verification and d
     depletedGroupKey: 'claude',
     activeModel: 'Claude Opus 5.5',
     autoSwitchQuotaGroup: 'active'
+  });
+
+  await t.test('a countdown that ends while another conversation runs shows that the switch is waiting', async () => {
+    const start = async () => {
+      const h = await createHarness({ autoSwitchQuotaGroup: 'any', model: 'Gemini 4 Neon', geminiFrac: 0, claudeFrac: 0.9 });
+      assert.ok(h.banner());
+      h.setRunning(['another-chat']);
+      for (let i = 0; i < 6; i++) h.countdownTick();
+      assert.equal(h.switchCalls.length, 0);
+      assert.equal(h.banner(), undefined);
+      assert.ok(h.waiting());
+      await h.tick(2000);
+      assert.ok(h.waiting(), 'the notice stays while the other conversation runs');
+      return h;
+    };
+    const resumed = await start();
+    resumed.setRunning([]);
+    await resumed.tick(2000);
+    assert.equal(resumed.waiting(), undefined);
+    assert.ok(resumed.banner(), 'a new countdown starts once nothing runs');
+    for (let i = 0; i < 6; i++) resumed.countdownTick();
+    await resumed.flush();
+    assert.equal(resumed.switchCalls.length, 1);
+
+    const canceled = await start();
+    canceled.clickCancel();
+    assert.equal(canceled.waiting(), undefined);
+    canceled.setRunning([]);
+    await canceled.tick(2000);
+    assert.equal(canceled.banner(), undefined);
+    assert.equal(canceled.switchCalls.length, 0);
+
+    const disabled = await start();
+    await disabled.setEnabled(false);
+    await disabled.tick(2000);
+    assert.equal(disabled.waiting(), undefined);
   });
 
   await t.test('opposite depleted groups cannot bounce accounts with Gemini selected', async () => {
@@ -21455,6 +21499,12 @@ test('Issue #772/#778: ComposerExternalWorkersPill and ComposerWorkingBeam surfa
   assert.match(pillText1, /Codex 子智能体运行中/);
   assert.match(pillText1, /Code Reviewer/);
   assert.equal(/[\u00b7\u2022\u2027\u30fb]/.test(pillText1), false);
+  const roleBadge1 = findNodes(pillBtn1, n => String(n.props?.className || '').includes('agy-composer-ext-role'))[0];
+  assert.ok(roleBadge1, 'single-worker pill must render role badge');
+  assert.equal(roleBadge1.props.title, 'Code Reviewer');
+  const roleText1 = findNodes(roleBadge1, n => String(n.props?.className || '').includes('agy-composer-ext-role-text'))[0];
+  assert.ok(roleText1, 'role badge must wrap text inside a block-level ellipsis span');
+  assert.equal(collectText(roleText1), 'Code Reviewer');
 
   const insertsBeforeRemount = insertCount;
   p.context.__agyPowertools.syncSettings(currentSettings);
@@ -22314,4 +22364,13 @@ test('Issue #897: an answer without the conversation does not replace known data
   } finally {
     p.context.__agyPowertools?.dispose?.();
   }
+});
+
+test('ComposerExternalWorkersPill role badge overrides flex-shrink and truncates via block-level ellipsis span', () => {
+  const gitTagIdx = source.indexOf('.agy-composer-git-tag{');
+  const extRoleIdx = source.indexOf('.agy-composer-ext-role,.agy-composer-git-tag.agy-composer-ext-role{');
+  assert.ok(gitTagIdx > 0 && extRoleIdx > gitTagIdx, '.agy-composer-ext-role must be declared after .agy-composer-git-tag');
+  assert.doesNotMatch(source, /\.agy-composer-ext-role\{max-width:168px/);
+  assert.match(source, /\.agy-composer-ext-role,\.agy-composer-git-tag\.agy-composer-ext-role\{[^}]*flex:0 4 auto;[^}]*min-width:0;[^}]*max-width:min\(420px,100%\);[^}]*overflow:hidden/);
+  assert.match(source, /\.agy-composer-ext-role-text\{[^}]*display:block;[^}]*min-width:0;[^}]*max-width:100%;[^}]*overflow:hidden;[^}]*text-overflow:ellipsis;[^}]*white-space:nowrap/);
 });

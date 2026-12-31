@@ -6,7 +6,9 @@ import { existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { gzipSync } from 'node:zlib';
 import {
+  MAX_DECOMPRESSED_DASHBOARD_BYTES,
   validateSshDestination,
   parseSshWindowTitle,
   resolveSshWindowConfig,
@@ -1523,3 +1525,116 @@ for (const [failure, pattern] of [['crash', /exit 42/], ['auth', /免密认证�
     await Promise.all(replies);
   });
 }
+
+test('remote worker compresses dashboard wire payload with compact rows and gzip while preserving unpacked snapshot identity and knownRev', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-ssh-gz-dash-'));
+  const userDataDir = join(dir, 'userdata');
+  const appDataDir = join(dir, 'remote-appdata');
+  mkdirSync(userDataDir, { recursive: true });
+  seedConversationFixture(appDataDir, 'conv-gz-1', 'Compress dashboard one');
+  seedConversationFixture(appDataDir, 'conv-gz-2', 'Compress dashboard two');
+
+  const cfgPath = join(userDataDir, 'custom.ssh');
+  writeFileSync(cfgPath, 'Host homelab\n');
+  writeFileSync(join(userDataDir, 'ssh_windows.json'), JSON.stringify({
+    version: 1,
+    windows: [{ host: 'homelab', configFile: cfgPath }]
+  }));
+
+  const stdoutFrames = [];
+  const harnessScript = `
+    let buf = "";
+    process.stdin.setEncoding("utf8");
+    const onBoot = chunk => {
+      buf += chunk;
+      const idx = buf.indexOf("\\n");
+      if (idx < 0) return;
+      process.stdin.removeListener("data", onBoot);
+      process.stdin.pause();
+      const line = buf.slice(0, idx);
+      const m = line.match(/exec "\\$NODE" --no-warnings -e '([^']+)'/);
+      if (!m) { console.error("bad bootstrap:", line); process.exit(2); }
+      new Function("require", m[1])(require);
+    };
+    process.stdin.on("data", onBoot);
+    process.stdin.resume();
+  `;
+
+  const bridge = createRemoteTelemetryBridge({
+    userDataDir,
+    connectTimeoutMs: 5000,
+    requestTimeoutMs: 5000,
+    spawnProcess: (_command, _args, opts) => {
+      const child = spawn(process.execPath, ['--no-warnings', '-e', harnessScript], {
+        stdio: ['pipe', 'pipe', 'pipe'],
+        env: { ...opts.env, ANTIGRAVITY_APP_DATA_DIR: appDataDir }
+      });
+      child.stdout.on('data', chunk => stdoutFrames.push(String(chunk)));
+      return child;
+    }
+  });
+
+  try {
+    const dash = await bridge.dashboard('homelab', { force: true });
+    const rawStdout = stdoutFrames.join('');
+    assert.ok(rawStdout.includes('"compressedDashboard":'), 'expected compressedDashboard wire payload');
+    assert.equal(rawStdout.includes('"requests":['), false, 'expected plain requests array to be omitted from wire payload');
+
+    assert.equal(Array.isArray(dash.requests), true);
+    assert.equal(dash.requests.length, 2);
+    assert.equal(Array.isArray(dash.errors), true);
+    assert.equal(Array.isArray(dash.days), true);
+    assert.equal(dash.totalRequests, 2);
+    assert.equal(typeof dash.rev, 'string');
+    assert.ok(dash.rev.length > 0);
+
+    assert.deepEqual(
+      await bridge.dashboard('homelab', { force: true, knownRev: dash.rev }),
+      { unchanged: true, rev: dash.rev }
+    );
+    assert.equal(await bridge.dashboard('homelab'), dash);
+  } finally {
+    await bridge.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('createRemoteTelemetryBridge rejects compressedDashboard exceeding maxDecompressedBytes', async t => {
+  assert.ok(MAX_DECOMPRESSED_DASHBOARD_BYTES > 1024);
+  const requests = [];
+  const bridge = createRemoteTelemetryBridge({
+    maxDecompressedBytes: 1024,
+    spawnProcess() {
+      const child = new EventEmitter();
+      child.stdout = new EventEmitter();
+      child.stderr = new EventEmitter();
+      child.send = msg => child.stdout.emit('data', `__AGY_PT__:${JSON.stringify(msg)}\n`);
+      child.stdin = {
+        write(line) {
+          if (!line.startsWith('{')) return;
+          const req = JSON.parse(line);
+          requests.push({ ...req, reply: result => child.send({ type: 'res', id: req.id, result }) });
+        }
+      };
+      queueMicrotask(() => child.send({ type: 'ready' }));
+      return child;
+    }
+  });
+  t.after(() => bridge.close());
+
+  const pending = assert.rejects(bridge.dashboard({ host: 'box' }), /解压数据超限/);
+  await new Promise(resolve => setImmediate(resolve));
+  requests[0].reply({
+    compressedDashboard: gzipSync(Buffer.alloc(4096, 0x61)).toString('base64'),
+    rev: 'bomb'
+  });
+  await pending;
+
+  const badPending = assert.rejects(bridge.dashboard({ host: 'box', force: true }), /解析失败/);
+  await new Promise(resolve => setImmediate(resolve));
+  requests[1].reply({
+    compressedDashboard: gzipSync(Buffer.from('[]', 'utf8')).toString('base64'),
+    rev: 'bad-shape'
+  });
+  await badPending;
+});

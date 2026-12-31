@@ -2221,8 +2221,10 @@ test('sidebar monitor extends hover preview to native .agy-sidebar-row without o
   emitDoc('pointerover', { target: link });
   await new Promise(resolve => setImmediate(resolve));
 
-  // CRITICAL FIX #2: NEVER observe document.body or documentElement, NEVER observe subtree: true, and NEVER read layout on native tooltip candidates
-  assert.equal(observedCalls.some(c => c.target === body || c.target === documentElement), false);
+  // Never observe documentElement or any subtree, and never read layout on native tooltip candidates.
+  // The body is watched for new direct children only, because each native card is added there (Issue #938).
+  assert.equal(observedCalls.some(c => c.target === documentElement), false);
+  assert.deepEqual(observedCalls.filter(c => c.target === body).map(c => ({ ...c.opts })), [{ childList: true }]);
   assert.equal(observedCalls.some(c => c.opts?.subtree === true), false);
   assert.equal(tipLayoutReads, 0);
 

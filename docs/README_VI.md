@@ -198,6 +198,13 @@ sh ./install.sh
 
 Cài đặt lại giữ nguyên cấu hình đã lưu và không đóng cưỡng bức Antigravity. Sau khi xong việc, hãy khởi động lại Antigravity; mục **Powertools** sẽ xuất hiện ở thanh bên trái. Trên macOS, mở ứng dụng gốc sẽ tự khởi chạy lại một lần kèm cờ gỡ lỗi khi cần, hoặc bạn có thể tạo ứng dụng khởi chạy trực tiếp tại `~/Applications/Antigravity (Powertools).app` trong Cài đặt (nếu ghim lên Dock, ứng dụng gốc có chữ ký sẽ mở thành một biểu tượng Dock riêng do cơ chế khớp Bundle ID của macOS; bạn có thể xóa trình khởi chạy bất kỳ lúc nào trong **Cài đặt -> Hệ thống** hoặc kéo vào Thùng rác).
 
+**Nếu lần khởi động đầu tiên không kết nối được và không thấy Powertools** (không dùng TUN hay proxy hệ thống): Antigravity tắt plugin khi ngoại tuyến. Trên Windows, hãy thoát hẳn Antigravity rồi chạy lệnh sau trong PowerShell với cổng của bạn. Sau đó bật proxy tích hợp trong phần cài đặt tài khoản và mạng của Powertools.
+
+```powershell
+$env:HTTP_PROXY = $env:HTTPS_PROXY = 'http://127.0.0.1:7890'
+Start-Process "$env:LOCALAPPDATA\Programs\antigravity\Antigravity.exe" -ArgumentList '--proxy-server=http://127.0.0.1:7890'
+```
+
 ### Cập nhật và gỡ cài đặt
 
 - **Cập nhật trong ứng dụng**: Vào **Powertools -> Cài đặt -> Giới thiệu -> Kiểm tra cập nhật** rồi nhấn **Cài đặt bản cập nhật**. Gói cập nhật được kiểm tra SHA-256 và tự động hoàn tác nếu khởi động gặp lỗi.
@@ -318,6 +325,30 @@ Các tiện ích dưới đây do tác giả cộng đồng duy trì và phát h
 
 ## Lịch sử phiên bản
 
+### v2.20.29
+
+**Tính năng mới**
+- **plugins** Thêm vào danh mục plugin đồng hành Mobile Web (dùng Antigravity trên máy tính từ trình duyệt điện thoại) và ZMemory (lưu bộ nhớ dự án bằng Markdown) (PR #863, PR #931)
+
+**Sửa lỗi**
+- **context** Sửa lỗi thiếu phân loại ngữ cảnh và tốc độ có thể dừng ở yêu cầu cũ khi xem cuộc trò chuyện trên máy tính khác (#936)
+- **sidebar** Sửa lỗi thẻ gốc của Antigravity hiện ra thoáng qua phía sau thẻ xem trước ở thanh bên (#938)
+- **requests** Sửa lỗi chữ chồng lên nhau trong bảng yêu cầu ở một số ngôn ngữ (#939, PR #940)
+- **files** Sửa lỗi xem trước CSV chia cột sai khi trong ô có xuống dòng (PR #935)
+
+### v2.20.28
+
+**Tính năng mới**
+- **plugins** Thêm Family Usage vào danh mục plugin đồng hành. Plugin này tổng hợp mức sử dụng trên các thiết bị trong nhóm gia đình (PR #925)
+
+**Sửa lỗi**
+- **accounts** Sửa lỗi tự động chuyển tài khoản không thực hiện sau khi đếm ngược mà không có thông báo khi cuộc trò chuyện khác còn chạy. Giờ sẽ báo đang chờ và chuyển sau khi chúng kết thúc
+- **accounts** Tự động chuyển tài khoản xét cả hạn mức 5 giờ, hạn mức tuần và gói, không còn chọn tài khoản sắp hết hạn mức tuần chỉ vì hạn mức 5 giờ cao hơn một chút
+- **proxy** Sửa lỗi chỉ một lần hết thời gian kết nối proxy cũng làm gián đoạn tác vụ của tác tử phụ. Giờ bước đó sẽ tự động thử lại (#914)
+- **files** Sửa lỗi trên Windows cửa sổ trình soạn thảo có thể không hiện khi mở tệp bằng VS Code hoặc trình khác (#927, PR #932)
+- **wsl** Sửa lỗi trong WSL khi mở thư mục chứa tệp luôn mở thư mục Documents (#929)
+- **macos** Sửa lỗi tự động khởi động lại trên macOS và Linux đôi khi đóng cả cửa sổ vừa mở (#934)
+
 ### v2.20.27
 
 **Sửa lỗi**
@@ -325,6 +356,9 @@ Các tiện ích dưới đây do tác giả cộng đồng duy trì và phát h
 - **accounts** Sửa lỗi tài khoản có thể không tự động chuyển khi thông báo hết hạn mức không phải tiếng Anh
 - **subagents** Sửa lỗi độ dài ngữ cảnh của Kimi K3, GLM-5.4, MiniMax M4 và Qwen4 hiển thị quá nhỏ và có thể bị nén quá sớm (#912)
 - **subagents** Sửa lỗi không tải được danh sách mô hình tác tử phụ của plugin đồng hành khi plugin khởi động chậm (#909)
+
+<details>
+<summary>v2.20.26 / v2.20.0</summary>
 
 ### v2.20.26
 
@@ -343,9 +377,6 @@ Các tiện ích dưới đây do tác giả cộng đồng duy trì và phát h
 **Sửa lỗi**
 - **subagents** Sửa lỗi tác nhân phụ đã xong vẫn tiếp tục chờ, thậm chí hết thời gian và mất kết quả, vì chương trình do nó khởi chạy vẫn đang chạy
 - **sidebar** Sửa lỗi thay đổi số cuộc trò chuyện hiển thị cho mỗi dự án ở thanh bên không có tác dụng trên Antigravity 2.43 trở lên (PR #880)
-
-<details>
-<summary>v2.20.24 / v2.20.0</summary>
 
 ### v2.20.24
 

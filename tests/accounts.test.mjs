@@ -53,6 +53,25 @@ function createFakeVault(initial = {}, hashOf = v => `H_${String(v)}`) {
   };
 }
 
+test('automatic switching picks the account with the most quota left, counting the week and the plan', async () => {
+  const { planQuotaWeight } = await import('../lib/dashboard.mjs');
+  const now = 1_795_700_000_000;
+  const acct = (id, fiveHour, weekly, tier = { name: 'Google AI Pro' }) => ({
+    id, hasCredential: true, tier,
+    groups: [{ displayName: 'Gemini Models', buckets: [
+      { bucketId: 'gemini-5h', window: '5h', remainingFraction: fiveHour, resetTimeMs: now + 3600_000 },
+      { bucketId: 'gemini-weekly', window: 'weekly', remainingFraction: weekly, resetTimeMs: now + 3 * 86400_000 }
+    ] }]
+  });
+  const order = (...list) => rankAutoSwitchCandidates(list, 'active', 'gemini', now, 0.05, { planWeight: planQuotaWeight }).map(item => item.acct.id);
+  assert.deepEqual(order(acct('low-week', 0.8, 0.4), acct('full-week', 0.8, 0.9)), ['full-week', 'low-week']);
+  assert.deepEqual(order(acct('low-week', 0.81, 0.2), acct('full-week', 0.8, 0.9)), ['full-week', 'low-week']);
+  assert.deepEqual(order(acct('nearly-used', 0.2, 0.9), acct('fresh', 0.95, 0.5)), ['fresh', 'nearly-used']);
+  assert.deepEqual(order(acct('pro', 0.9, 0.9), acct('ultra5', 0.6, 0.6, { name: 'Google AI Ultra 5x' }), acct('ultra20', 0.4, 0.4, { name: 'Google AI Ultra 20x' })), ['ultra20', 'ultra5', 'pro']);
+  assert.deepEqual(order(acct('free', 0.9, 0.9, { id: 'free-tier' }), acct('pro', 0.5, 0.5)), ['pro', 'free']);
+  assert.equal(planQuotaWeight(null), 1);
+});
+
 test('accountBucketStatus, countdowns, and selectAutoSwitchCandidate work accurately without middle dots', () => {
   const now = 1_700_000_000_000;
   const rawOk = { bucketId: 'g-5h', window: '5h', remainingFraction: 0.72, resetTimeMs: now + 3600_000 };

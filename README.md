@@ -198,6 +198,13 @@ sh ./install.sh
 
 覆盖安装会保留已有设置，不会强制退出客户端。重启 Antigravity 后，左侧栏出现 **Powertools** 即可使用。macOS 正常打开原版客户端若未检测到调试端口，插件会自动带参数重启一次，也可在设置页「系统与维护」生成 `~/Applications/Antigravity (Powertools).app` 直启启动器（因 macOS 按 Bundle ID 关联 Dock 图标，固定启动器后原版应用会另占一个运行图标；不需要时可在设置页点击「删除启动图标」或直接移入废纸篓）。
 
+**首次启动连不上网、看不到 Powertools 入口时**（没有开启 TUN 或系统代理）：Antigravity 连不上网时会停用插件。Windows 上请先完全退出 Antigravity，在 PowerShell 中运行下面的命令（端口换成自己的），进入后再到「账号与网络」开启独立代理。
+
+```powershell
+$env:HTTP_PROXY = $env:HTTPS_PROXY = 'http://127.0.0.1:7890'
+Start-Process "$env:LOCALAPPDATA\Programs\antigravity\Antigravity.exe" -ArgumentList '--proxy-server=http://127.0.0.1:7890'
+```
+
 ### 更新与卸载
 
 - **应用内更新**：前往 **Powertools -> 设置 -> 关于 -> 检查更新**，点击 **立即更新**；安装包经过 SHA-256 校验，启动异常会自动回滚旧版。
@@ -318,6 +325,30 @@ sh ./install.sh
 
 ## 更新日志
 
+### v2.20.29
+
+**新功能**
+- **plugins** 伴生插件目录新增 Mobile Web（用手机浏览器操作电脑上的 Antigravity）和 ZMemory（用 Markdown 保存项目记忆） (PR #863, PR #931)
+
+**问题修复**
+- **context** 修复查看另一台电脑上的对话时，上下文不显示分类明细，以及速度可能停在旧请求的问题 (#936)
+- **sidebar** 修复鼠标停在侧栏对话上时，悬浮卡片后面短暂露出原版卡片的问题 (#938)
+- **requests** 修复部分语言下，请求事件表格的文字互相重叠的问题 (#939, PR #940)
+- **files** 修复预览 CSV 时，单元格内有换行可能导致分列错误的问题 (PR #935)
+
+### v2.20.28
+
+**新功能**
+- **plugins** 伴生插件目录新增 Family Usage，可汇总家庭组多台设备的用量 (PR #925)
+
+**问题修复**
+- **accounts** 修复自动切号倒计时结束后，因其他对话仍在运行而没有切换，也没有任何提示的问题；现在会说明正在等待，对话结束后再切换
+- **accounts** 自动切号会综合 5 小时额度、周额度和套餐来选择账号，不再因为 5 小时额度略高就选周额度很少的账号
+- **proxy** 修复使用代理时，偶尔一次连接超时就会让子智能体任务中断的问题，现在会自动重试 (#914)
+- **files** 修复 Windows 上用 VS Code 等编辑器打开文件时，编辑器窗口可能不显示的问题 (#927, PR #932)
+- **wsl** 修复在 WSL 中点击「打开所在文件夹」时，总是打开「文档」文件夹的问题 (#929)
+- **macos** 修复 macOS 和 Linux 上自动重启时，可能把刚打开的新窗口一起关掉的问题 (#934)
+
 ### v2.20.27
 
 **问题修复**
@@ -325,6 +356,9 @@ sh ./install.sh
 - **accounts** 修复额度用完的提示不是英文时，可能不会自动切换账号的问题
 - **subagents** 修复 Kimi K3、GLM-5.4、MiniMax M4 和 Qwen4 的上下文长度被显示得过小，并可能过早压缩的问题 (#912)
 - **subagents** 修复伴生插件启动较慢时，它的子智能体模型列表无法加载的问题 (#909)
+
+<details>
+<summary>v2.20.26 / v2.20.0</summary>
 
 ### v2.20.26
 
@@ -343,9 +377,6 @@ sh ./install.sh
 **问题修复**
 - **subagents** 修复子智能体完成后，因它启动的程序仍在运行而一直等待，甚至超时丢失结果的问题
 - **sidebar** 修复 Antigravity 2.43 及以上版本中，修改侧栏每个项目显示的会话数量后不生效的问题 (PR #880)
-
-<details>
-<summary>v2.20.24 / v2.20.0</summary>
 
 ### v2.20.24
 

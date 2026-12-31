@@ -1290,6 +1290,85 @@ test('proxy URL normalization preserves password-only auth, maskProxyUrl always 
   }
 });
 
+test('proxied TLS handshake timeout raises ETIMEDOUT and evicts the stale cached TLS session', async () => {
+  const targetHost = 'tls-timeout.test';
+  const { key, cert } = createSelfSignedCert([targetHost]);
+  const httpsServer = await listenHttps({ key, cert }, (_req, res) => {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ ok: true }));
+  });
+
+  // After the warm-up request the proxy accepts CONNECT but never relays ServerHello,
+  // which reproduces a hung TLS handshake through a flaky proxy.
+  let blackHole = false;
+  const heldSockets = new Set();
+  const httpProxy = await listenTcp(clientSocket => {
+    let buf = Buffer.alloc(0);
+    const onData = chunk => {
+      buf = Buffer.concat([buf, chunk]);
+      const endIdx = buf.indexOf('\r\n\r\n');
+      if (endIdx === -1) return;
+      clientSocket.off('data', onData);
+      if (blackHole) {
+        clientSocket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
+        heldSockets.add(clientSocket);
+        clientSocket.once('close', () => heldSockets.delete(clientSocket));
+        return;
+      }
+      const upstream = net.connect({ host: '127.0.0.1', port: httpsServer.port }, () => {
+        clientSocket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
+        const rest = buf.subarray(endIdx + 4);
+        if (rest.length) upstream.write(rest);
+        clientSocket.pipe(upstream);
+        upstream.pipe(clientSocket);
+      });
+      upstream.on('error', () => clientSocket.destroy());
+      clientSocket.once('close', () => upstream.destroy());
+    };
+    clientSocket.on('data', onData);
+    clientSocket.on('error', () => {});
+  });
+
+  try {
+    destroyProxyPools();
+    const proxyUrl = `http://127.0.0.1:${httpProxy.port}`;
+    const targetUrl = `https://${targetHost}:${httpsServer.port}/ping`;
+    const tlsOptions = { ca: [Buffer.from(cert)] };
+
+    const warm = await httpsRequestThroughProxy(targetUrl, proxyUrl, {
+      tlsOptions,
+      timeoutMs: 5000,
+      connectTimeoutMs: 2000
+    });
+    assert.deepEqual(await warm.json(), { ok: true });
+    assert.equal(getProxyPoolStats().tlsSessions, 1, 'A successful handshake must cache a resumable TLS session');
+
+    // Drop the pooled socket so the next request must perform a fresh handshake with the cached ticket.
+    const warmClosed = once(warm.body.socket, 'close');
+    warm.body.socket.destroy();
+    await warmClosed;
+
+    blackHole = true;
+    const startedAt = Date.now();
+    await assert.rejects(
+      () => httpsRequestThroughProxy(targetUrl, proxyUrl, { tlsOptions, timeoutMs: 5000, connectTimeoutMs: 150 }),
+      err => {
+        assert.equal(err.code, 'ETIMEDOUT');
+        assert.equal(err.beforeRequest, true);
+        assert.match(err.message, /TLS 握手超时/);
+        return true;
+      }
+    );
+    assert.ok(Date.now() - startedAt < 3000, 'The handshake timeout must honor connectTimeoutMs instead of hanging');
+    assert.equal(getProxyPoolStats().tlsSessions, 0, 'A failed handshake must evict the cached TLS session');
+  } finally {
+    for (const socket of heldSockets) socket.destroy();
+    destroyProxyPools();
+    await httpProxy.close();
+    await httpsServer.close();
+  }
+});
+
 test('HTTPS proxy pooling reuses tunnels, drains retired agents and isolates TLS sessions', async () => {
   const hostnames = ['pool-main.example.test', ...Array.from({ length: 35 }, (_, i) => `lru-${i}.example.test`)];
   const { key, cert } = createSelfSignedCert(hostnames);

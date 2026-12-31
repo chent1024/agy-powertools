@@ -203,6 +203,60 @@
       },
       "legacyCompatible": false,
       "recommendedNaming": "agy-powertools-mods-*"
+    },
+    {
+      "id": "agy-powertools-mods-family-usage",
+      "name": "agy-powertools-mods-family-usage",
+      "author": "AtWhuhu",
+      "repoUrl": "https://github.com/AtWhuhu/agy-powertools-mods-family-usage",
+      "releasesUrl": "https://github.com/AtWhuhu/agy-powertools-mods-family-usage/releases",
+      "category": "extension",
+      "summary": {
+        "zh-CN": "家庭组 / 小团队多设备用量聚合插件：局域网 P2P 自动发现（或自建 Node / Cloudflare Hub），原位融入 Powertools 顶栏，汇总请求次数、Token、费用排行与 5 小时 / 本周共享额度池估算，未装 Powertools 亦可只读兜底。",
+        "en": "Family and team multi-device usage aggregator with zero-server LAN P2P Gossip (or optional Node / Cloudflare Hub): mounts natively in Powertools tabs with leaderboards, 5h/weekly shared quota pool estimation, and read-only native fallback."
+      },
+      "riskNote": {
+        "zh-CN": "社区独立维护。127.0.0.1 令牌鉴权 Sidecar、Skill 与回环 CDP 纯 DOM 顶栏标签（PTMOD_FU_DISABLE_INLINE=1 可关）。只读 Powertools 缓存/配额（去 PII）或原生会话库；仅写 plugin_data，不碰 app.asar/Powertools/钥匙串。新装无默认口令且不监听；配自定义口令后按需监听 0.0.0.0（UDP 41234/TCP 18787），仅共享成员代号、小时/10m 聚合用量与匿名额度水位。默认仅手动从固定 GitHub Release（校验 SHA256SUMS）更新；局域网传包默认关闭，需强口令手动开启。",
+        "en": "Community-maintained. 127.0.0.1 auth Sidecar, Skill, loopback CDP DOM tab. Reads Powertools/native DBs read-only (no PII/keyrings); writes plugin_data only. No default token or LAN bind on fresh install; configured LAN listens on 0.0.0.0 (UDP 41234/TCP 18787), sharing alias, usage buckets, anon quotas. Fixed GitHub Release updates; LAN bundle off by default."
+      },
+      "legacyCompatible": false,
+      "recommendedNaming": "agy-powertools-mods-*"
+    },
+    {
+      "id": "agy-powertools-mods-mobile-web",
+      "name": "agy-powertools-mods-mobile-web",
+      "author": "cullensu555",
+      "repoUrl": "https://github.com/cullensu555/agy-powertools-mods-mobile-web",
+      "releasesUrl": "https://github.com/cullensu555/agy-powertools-mods-mobile-web/releases",
+      "category": "extension",
+      "summary": {
+        "zh-CN": "局域网手机与网页访问插件（支持 Google Enterprise，本机 + SSH）：纯 Node.js HTTPS/HTTP2 网关、扫码直连与全屏 PWA，可独立运行并在安装 Powertools 时只读同步增强 UI。",
+        "en": "LAN mobile & browser web access (Google Enterprise supported, local & SSH): pure Node.js HTTPS/HTTP2 gateway with QR onboarding and PWA support; works standalone and read-only bridges Powertools web UI when installed."
+      },
+      "riskNote": {
+        "zh-CN": "社区独立维护。高权限提示：拿到访问链接或二维码的人可以操作这台电脑上的 Antigravity（包括让智能体读写工作区文件与执行命令）。为消除浏览器证书警告与支持 PWA，会提供安装受信任的本地根证书（1 年期、带 critical Name Constraints 仅限 localhost 与局域网私网，卸载时自动清理本机信任并附手机移除指引）。安装后默认关闭监听，手动开启后才监听局域网 HTTPS/HTTP2 端口（固定耗时口令校验 + HttpOnly/Secure Cookie、换口令立即断开旧连接、WebSocket 同源校验、转发前剥离自身口令与 Cookie、停用插件或关闭客户端时同步停网关）。配置与本地 CA 存于自身 plugin_data 与 ~/.agyhub；只读读取 Powertools 文件与本地会话日志用于可选桥接；零遥测，不修改 app.asar、Powertools 本体或读取系统钥匙串/OAuth 凭据。",
+        "en": "Community-maintained companion mod. High-privilege notice: anyone holding the access link or QR code can operate Antigravity on this machine (including instructing the agent to read/write workspace files and execute commands). Optionally installs a trusted local root CA (1-year validity with critical Name Constraints restricted to localhost and private LAN subnets; automatically removed on desktop uninstall with mobile removal instructions) to avoid browser TLS warnings and enable PWA. Disabled by default after install; listens on LAN HTTPS/HTTP2 ports only when manually enabled (constant-time token auth + HttpOnly/Secure cookie, immediate disconnect of active connections on token rotation, same-origin WebSocket check, strips gateway token/cookie before upstream forwarding, stops owned gateway when disabled or when Antigravity exits). Stores own state in plugin_data and ~/.agyhub, reads Powertools files and local transcripts read-only for the optional bridge; zero telemetry, never modifies app.asar/Powertools or accesses OS keyrings/OAuth tokens."
+      },
+      "legacyCompatible": false,
+      "recommendedNaming": "agy-powertools-mods-*"
+    },
+    {
+      "id": "agy-powertools-mods-zmemory",
+      "name": "agy-powertools-mods-zmemory",
+      "author": "Echo-Smith",
+      "repoUrl": "https://github.com/Echo-Smith/Agy-zmemory",
+      "releasesUrl": "https://github.com/Echo-Smith/Agy-zmemory/releases",
+      "category": "extension",
+      "summary": {
+        "zh-CN": "ZCode v4 风格细粒度本地 Markdown 项目记忆插件：MEMORY.md 单行索引（200 行/25KB 预算）+ 4 类原子事实文件、压缩同步增量注入、可选异步 LLM 后台提取与极简侧栏面板，可独立运行并与原生记忆和平共存。",
+        "en": "ZCode v4-style fine-grained local Markdown project memory plugin: MEMORY.md index (200-line/25KB cap) + 4-type atomic facts, compaction-aware delta sync, optional async LLM extraction, and minimalist Sidecar UI — works standalone and coexists peacefully with built-in memory."
+      },
+      "riskNote": {
+        "zh-CN": "社区独立维护。注册本地 MCP（8 个 zmemory_* 工具）、Lifecycle Hooks（SessionStart/PreInvocation/Stop，全部 fail-open）与 127.0.0.1 令牌鉴权 Sidecar UI（零 innerHTML/eval）；仅读写自身 plugin_data 目录及当前会话 scratch 游标，Stop Hook 只读当前 transcript.jsonl；默认零外网请求、零遥测，仅在用户主动开启并配置后台 LLM 提取时请求用户填写的 OpenAI 兼容端点；不修改 app.asar、Powertools 文件、config.json 或系统钥匙串。",
+        "en": "Community-maintained standalone companion mod. Registers a local MCP server (8 zmemory_* tools), fail-open Lifecycle Hooks (SessionStart/PreInvocation/Stop), and a 127.0.0.1 token-authenticated Sidecar UI (zero innerHTML/eval). Writes strictly to its own plugin_data directory and session scratch cursor; reads transcript.jsonl read-only on Stop. Zero outbound network requests or telemetry by default (contacts user-configured OpenAI-compatible endpoint only if optional LLM extraction is enabled). Never modifies app.asar, Powertools files, config.json, or OS keyrings."
+      },
+      "legacyCompatible": false,
+      "recommendedNaming": "agy-powertools-mods-*"
     }
   ]
 }

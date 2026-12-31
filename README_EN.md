@@ -198,6 +198,13 @@ sh ./install.sh
 
 Reinstalling keeps saved settings and does not force-close Antigravity. Restart Antigravity after finishing your task; **Powertools** will appear in the left sidebar. On macOS, opening the original app automatically relaunches once with the debug flag when needed, or you can create a direct-launch app at `~/Applications/Antigravity (Powertools).app` from Settings (if pinned to the Dock, the original signed app opens as a separate Dock tile due to macOS bundle ID matching; remove the launcher anytime from **Settings -> System** or by moving it to the Trash).
 
+**If Antigravity cannot get online on the first start and Powertools does not appear** (no TUN or system proxy): Antigravity turns plugins off while it is offline. On Windows, quit Antigravity completely and run this in PowerShell with your own port. Then turn on the built-in proxy in the Powertools account and network settings.
+
+```powershell
+$env:HTTP_PROXY = $env:HTTPS_PROXY = 'http://127.0.0.1:7890'
+Start-Process "$env:LOCALAPPDATA\Programs\antigravity\Antigravity.exe" -ArgumentList '--proxy-server=http://127.0.0.1:7890'
+```
+
 ### Updates and uninstall
 
 - **In-app updates**: Open **Powertools -> Settings -> About -> Check for updates** and click **Install update**. Packages are SHA-256 verified and roll back automatically if startup fails.
@@ -318,6 +325,30 @@ The extensions below are maintained and published independently by community aut
 
 ## Changelog
 
+### v2.20.29
+
+**Features**
+- **plugins** Add Mobile Web (use Antigravity on your computer from a phone browser) and ZMemory (project memory in Markdown files) to the companion plugin directory (PR #863, PR #931)
+
+**Bug Fixes**
+- **context** Fix missing context categories, and a speed reading that could stay on an old request, when viewing a conversation on another computer (#936)
+- **sidebar** Fix Antigravity’s own card briefly showing behind the hover card in the sidebar (#938)
+- **requests** Fix overlapping text in the Requests table in some languages (#939, PR #940)
+- **files** Fix CSV previews splitting columns incorrectly when a cell contains line breaks (PR #935)
+
+### v2.20.28
+
+**Features**
+- **plugins** Add Family Usage to the companion plugin directory. It combines usage from the devices in a family group (PR #925)
+
+**Bug Fixes**
+- **accounts** Fix automatic account switching doing nothing after its countdown, without explanation, when other conversations were still running. It now says that it is waiting and switches after they finish
+- **accounts** Automatic switching weighs the 5-hour quota, the weekly quota and the plan, instead of choosing an account with little weekly quota because its 5-hour quota is slightly higher
+- **proxy** Fix a single proxy connection timeout ending a subagent task. The step is now retried automatically (#914)
+- **files** Fix the editor window sometimes staying hidden when opening a file in VS Code or another editor on Windows (#927, PR #932)
+- **wsl** Fix the option to open a file’s folder always opening Documents in WSL (#929)
+- **macos** Fix automatic restarts on macOS and Linux sometimes closing a window that was just opened (#934)
+
 ### v2.20.27
 
 **Bug Fixes**
@@ -325,6 +356,9 @@ The extensions below are maintained and published independently by community aut
 - **accounts** Fix accounts sometimes not switching automatically when the message about used up quota is not in English
 - **subagents** Fix the context length of Kimi K3, GLM-5.4, MiniMax M4 and Qwen4 shown too small, which could also compact the conversation too early (#912)
 - **subagents** Fix subagent models from a companion plugin not loading when the plugin starts slowly (#909)
+
+<details>
+<summary>v2.20.26 / v2.20.0</summary>
 
 ### v2.20.26
 
@@ -343,9 +377,6 @@ The extensions below are maintained and published independently by community aut
 **Bug Fixes**
 - **subagents** Fix finished subagents still waiting, or timing out and losing the result, because a program they started was still running
 - **sidebar** Fix changes to the number of conversations shown per project in the sidebar having no effect on Antigravity 2.43 and later (PR #880)
-
-<details>
-<summary>v2.20.24 / v2.20.0</summary>
 
 ### v2.20.24
 

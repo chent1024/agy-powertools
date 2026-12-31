@@ -97,6 +97,16 @@ test('macOS fails closed on a surviving writer (including case-insensitive APFS 
   }
 });
 
+test('macOS records a switch stopped by a reopened window as failed without touching the credential (Issue #934)', t => {
+  const f = fixture(t);
+  f.deps.env.AGY_SWITCH_FAILURE_REASON = 'writers-still-running';
+  assert.throws(() => runMacSwitch('failed', f.deps), /writers-still-running/);
+  assert.equal(f.receipt().state, 'failed');
+  assert.equal(f.receipt().failedSwitchId, f.id);
+  assert.equal(f.receipt().reason, 'writers-still-running');
+  assert.deepEqual(f.events, []);
+});
+
 test('macOS reports unreadable onboarding state, launch failure, and a missing restore receipt', t => {
   const f = fixture(t);
   const storage = join(f.profile, 'app_storage.json');

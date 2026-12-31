@@ -142,6 +142,16 @@ test('parseRemoteTrajectorySession builds complete contextWindow, speed, turns, 
   assert.ok(details.toolGroups.length >= 1);
 });
 
+test('Issue #936: a remote request without its own metadata keeps its place among the others', () => {
+  const planner = stepIndex => ({ stepIndex, type: 'PLANNER_RESPONSE', content: 'Answer', modelUsage: { model: 1530, inputTokens: stepIndex * 100, outputTokens: 10, requestId: `req-${stepIndex}` } });
+  const { database } = normalizeRemoteTrajectoryPayload(RC_ID, {
+    conversationId: RC_ID,
+    steps: [planner(2), planner(6), planner(9)],
+    generatorMetadata: [{ stepIndices: [6], modelEnum: 1530, inputTokens: 600, outputTokens: 10, requestId: 'req-6' }]
+  });
+  assert.deepEqual(database.generations.map(gen => gen.stepIndices), [[2], [6], [9]]);
+});
+
 test('normalizeRemoteTrajectoryPayload falls back cleanly when chatModel metadata is stripped (PROD_UI) and handles compaction checkpoints', () => {
   const t0 = 1797155700000;
   const raw = {
@@ -655,6 +665,15 @@ function serializeLongRemote(state) {
   ctx.__agyNativeAdapter.dispose();
   return JSON.parse(JSON.stringify(data));
 }
+
+test('Issue #936: remote context categories are read from numTokens', () => {
+  const state = longRemoteState(1, 'Done');
+  const chat = state.trajectorySlice.generatorMetadatasInSlice[0].metadata.value.chatStartMetadata;
+  chat.contextWindowMetadata.tokenBreakdown.groups = [{ name: 'Messages', numTokens: 7000n, children: [{ name: 'User', numTokens: 2000n }] }, { name: 'Skills', numTokens: 3000n, children: [] }];
+  const snapshot = serializeLongRemote(state);
+  const categories = parseRemoteTrajectorySession(RC_ID, snapshot.data ?? snapshot).contextWindow.categories;
+  assert.deepEqual(categories.filter(item => item.key !== 'free').map(item => [item.label, item.tokens, item.children.map(child => [child.label, child.reportedTokens])]), [['Messages', 7000, [['User', 2000]]], ['Skills', 3000, []]]);
+});
 
 test('trimming a long Remote Control trajectory keeps every turn complete and titled, and flags one that still cannot fit', () => {
   const trimmed = serializeLongRemote(longRemoteState(400, 'x'.repeat(1500)));
