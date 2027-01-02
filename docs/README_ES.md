@@ -325,6 +325,20 @@ Las extensiones siguientes son mantenidas y publicadas de forma independiente po
 
 ## Registro de cambios
 
+### v2.20.31
+
+**Correcciones**
+- **ai** Se corrige que la predicción de intención y la mejora de prompts no devolvieran nada cuando el servicio de IA solo admite streaming o con algunos modelos que razonan primero (#952, PR #953)
+- **privacy** Se corrige que las cookies y algunos tokens de acceso de las solicitudes pegadas no se ocultaran antes de enviarse al servicio de IA (#955, PR #956)
+
+### v2.20.30
+
+**Correcciones**
+- **subagents** Se corrige que la barra lateral mostrara menos subtareas de las reales mientras los miembros de Swarm esperan tareas en segundo plano (PR #948)
+- **subagents** Se corrige que el panel del subagente de Codex mostrara dos veces el mismo texto tras usar una herramienta (#945, PR #946)
+- **requests** Se corrige que la tabla de solicitudes obligara a desplazarse en horizontal en ventanas estrechas (#950)
+- **files** Se corrige que la vista previa de CSV metiera el resto del archivo en una sola celda cuando una celda contiene comillas (PR #944)
+
 ### v2.20.29
 
 **Novedades**
@@ -335,6 +349,9 @@ Las extensiones siguientes son mantenidas y publicadas de forma independiente po
 - **sidebar** Se corrige que la tarjeta propia de Antigravity se viera un instante detrás de la tarjeta de la barra lateral (#938)
 - **requests** Se corrigen los textos superpuestos en la tabla de solicitudes en algunos idiomas (#939, PR #940)
 - **files** Se corrige que la vista previa de CSV separara mal las columnas cuando una celda contiene saltos de línea (PR #935)
+
+<details>
+<summary>v2.20.28 / v2.20.0</summary>
 
 ### v2.20.28
 
@@ -356,9 +373,6 @@ Las extensiones siguientes son mantenidas y publicadas de forma independiente po
 - **accounts** Se corrige que la cuenta a veces no cambiara automáticamente cuando el mensaje de cuota agotada no está en inglés
 - **subagents** Se corrige la longitud de contexto demasiado pequeña de Kimi K3, GLM-5.4, MiniMax M4 y Qwen4, que también podía compactar la conversación demasiado pronto (#912)
 - **subagents** Se corrige que no se cargaran los modelos de subagentes de un plugin complementario cuando este tarda en iniciarse (#909)
-
-<details>
-<summary>v2.20.26 / v2.20.0</summary>
 
 ### v2.20.26
 

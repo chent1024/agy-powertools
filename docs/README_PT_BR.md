@@ -325,6 +325,20 @@ As extensões abaixo são mantidas e publicadas de forma independente por autore
 
 ## Registro de alterações
 
+### v2.20.31
+
+**Correções**
+- **ai** Corrigidas a previsão de intenção e a melhoria de prompt que não retornavam nada quando o serviço de IA só aceita streaming, ou com alguns modelos que pensam primeiro (#952, PR #953)
+- **privacy** Corrigidos os cookies e alguns tokens de login em solicitações coladas que não eram ocultados antes do envio ao serviço de IA (#955, PR #956)
+
+### v2.20.30
+
+**Correções**
+- **subagents** Corrigido o número de subtarefas abaixo do real na barra lateral enquanto membros do Swarm aguardam tarefas em segundo plano (PR #948)
+- **subagents** Corrigido o painel do subagente Codex que mostrava o mesmo texto duas vezes após uma chamada de ferramenta (#945, PR #946)
+- **requests** Corrigida a tabela de solicitações que exigia rolagem horizontal em janelas estreitas (#950)
+- **files** Corrigida a prévia de CSV que colocava o restante do arquivo em uma única célula quando uma célula contém aspas (PR #944)
+
 ### v2.20.29
 
 **Novidades**
@@ -335,6 +349,9 @@ As extensões abaixo são mantidas e publicadas de forma independente por autore
 - **sidebar** Corrigido o cartão do próprio Antigravity que aparecia por um instante atrás do cartão da barra lateral (#938)
 - **requests** Corrigidos os textos sobrepostos na tabela de solicitações em alguns idiomas (#939, PR #940)
 - **files** Corrigida a prévia de CSV que separava colunas incorretamente quando uma célula tinha quebras de linha (PR #935)
+
+<details>
+<summary>v2.20.28 / v2.20.0</summary>
 
 ### v2.20.28
 
@@ -356,9 +373,6 @@ As extensões abaixo são mantidas e publicadas de forma independente por autore
 - **accounts** Corrigida a troca automática de conta que às vezes não ocorria quando a mensagem de cota esgotada não está em inglês
 - **subagents** Corrigido o tamanho de contexto pequeno demais do Kimi K3, GLM-5.4, MiniMax M4 e Qwen4, que também podia compactar a conversa cedo demais (#912)
 - **subagents** Corrigida a lista de modelos de subagentes de um plugin complementar que não carregava quando ele demora a iniciar (#909)
-
-<details>
-<summary>v2.20.26 / v2.20.0</summary>
 
 ### v2.20.26
 

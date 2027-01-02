@@ -60,6 +60,62 @@ test('redactSensitiveText scrubs Basic credentials in Authorization headers', ()
   assert.match(redacted, /^Basic authentication is enabled\.$/m);
 });
 
+test('redactSensitiveText scrubs Cookie headers and non-Bearer Authorization schemes', () => {
+  const redacted = redactSensitiveText([
+    'Cookie: sessionid=abc123session; csrftoken=xyz789csrf; theme=dark',
+    'Set-Cookie: sessionid=abc123session; Path=/; HttpOnly',
+    'curl -H "Cookie: sessionid=abc123session" https://example.com',
+    '{"cookie":"sessionid=abc123session; theme=dark"}',
+    'Authorization: Token plain-token-value-123',
+    'Authorization: ApiKey plain-api-key-value-123',
+    'Authorization: Digest username="alice", realm="example", response="0123456789abcdef"',
+    'Cookie preferences are stored locally.',
+    'Authorization: required for this endpoint.'
+  ].join('\n'));
+  assert.doesNotMatch(redacted, /abc123session|xyz789csrf|plain-token-value-123|plain-api-key-value-123|0123456789abcdef/);
+  assert.match(redacted, /^Cookie: sessionid=\[REDACTED\]; csrftoken=\[REDACTED\]; theme=\[REDACTED\]$/m);
+  assert.match(redacted, /^Set-Cookie: sessionid=\[REDACTED\]; Path=\[REDACTED\]; HttpOnly$/m);
+  assert.match(redacted, /"Cookie: sessionid=\[REDACTED\]" https:\/\/example\.com/);
+  assert.match(redacted, /^Authorization: Token \[REDACTED\]$/m);
+  assert.match(redacted, /^Authorization: ApiKey \[REDACTED\]$/m);
+  assert.match(redacted, /^Cookie preferences are stored locally\.$/m);
+  assert.match(redacted, /^Authorization: required for this endpoint\.$/m);
+});
+
+test('redactSensitiveText scrubs copied cURL cookies, quoted cookie values and nested JSON headers', () => {
+  const cases = [
+    ['Cookie: sid="SECRET1"; b=SECRET2', 'Cookie: sid=[REDACTED]; b=[REDACTED]'],
+    ["curl 'https://x.com/?a=1' \\\n  -b 'sid=SECRET1; csrf=SECRET2' \\\n  -H 'accept: */*'", "curl 'https://x.com/?a=1' \\\n  -b 'sid=[REDACTED]; csrf=[REDACTED]' \\\n  -H 'accept: */*'"],
+    ['curl --cookie "sid=SECRET1" https://x.com/?a=1', 'curl --cookie "sid=[REDACTED]" https://x.com/?a=1'],
+    ['curl -b sid=SECRET1 https://x.com/?a=1', 'curl -b sid=[REDACTED] https://x.com/?a=1'],
+    ['curl -H "Cookie: sid=" -H "X-Id: 7" https://x.com', 'curl -H "Cookie: sid=" -H "X-Id: 7" https://x.com'],
+    ['{"headers":"{\\"Cookie\\":\\"sid=SECRET1; t=SECRET2\\",\\"n\\":1}"}', '{"headers":"{\\"Cookie\\":\\"sid=[REDACTED]; t=[REDACTED]\\",\\"n\\":1}"}'],
+    ['{"Authorization":"Digest username=\\"al\\", response=\\"SECRET1\\""}', '{"Authorization":"Digest username=[REDACTED], response=[REDACTED]"}'],
+    ["-H 'Authorization: Digest username=\"al\", nc=1, response=\"SECRET1\"' https://x.com/?a=1", "-H 'Authorization: Digest username=[REDACTED], nc=[REDACTED], response=[REDACTED]' https://x.com/?a=1"],
+    ['Cookie: sid=SECRET1 why does this fail?', 'Cookie: sid=[REDACTED] why does this fail?']
+  ];
+  for (const [input, expected] of cases) {
+    assert.equal(redactSensitiveText(input), expected);
+    assert.equal(redactSensitiveText(expected), expected, 'redacting twice changes nothing');
+  }
+  for (const text of [
+    'cookie: when a == b we skip it',
+    'const cookie = parse(header, { path: "/", maxAge: 3 });',
+    'const cookie = read(name=value);',
+    'curl -b cookies.txt https://x.com/?a=1',
+    'git checkout -b "feature=login"'
+  ]) assert.equal(redactSensitiveText(text), text);
+});
+
+test('redactSensitiveText stays fast on long header values without separators', () => {
+  const long = 'a'.repeat(200_000);
+  const started = performance.now();
+  for (const prefix of ['Cookie: ', 'Cookie: sid=', 'curl -b ', 'Authorization: Digest ', 'Authorization: Digest a=', 'Authorization: Token ']) redactSensitiveText(prefix + long);
+  redactSensitiveText('Cookie: ' + 'a="b"; '.repeat(30_000));
+  redactSensitiveText('Authorization: Digest ' + 'a="b", '.repeat(30_000));
+  assert.ok(performance.now() - started < 2000);
+});
+
 test('redactSensitiveText scrubs secret access keys and private_key values', () => {
   const redacted = redactSensitiveText([
     'AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY',

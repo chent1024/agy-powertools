@@ -36,3 +36,18 @@ test('redactSensitiveText scrubs additional token formats without treating norma
   ].join('\n');
   assert.equal(redactSensitiveText(normalText), normalText);
 });
+
+test('redactSensitiveText handles quoted cookies with spaces, escaped Basic auth, and single-quoted Digest params', () => {
+  assert.equal(
+    redactSensitiveText('Cookie: pref="foo bar"; sid=SECRET123'),
+    'Cookie: pref=[REDACTED]; sid=[REDACTED]'
+  );
+  assert.equal(
+    redactSensitiveText('{"headers":"{\\"Authorization\\":\\"Basic dXNlcjpwYXNz\\"}"}'),
+    '{"headers":"{\\"Authorization\\":\\"Basic [REDACTED]\\"}"}'
+  );
+  assert.equal(
+    redactSensitiveText("Authorization: Digest username='alice', response='SECRET123'"),
+    'Authorization: Digest username=[REDACTED], response=[REDACTED]'
+  );
+});

@@ -3593,6 +3593,354 @@ test('collectActiveChildren, runningConversationIds, and activeChildStatusMap fi
   adapter.dispose();
 });
 
+test('collectActiveChildren preserves live Swarm workers and background subagents under active parents without breaking zombie pruning', () => {
+  const nowSec = Math.floor(Date.now() / 1000);
+  const summaries = {
+    // Coordinator posted a status update 40s ago (idle, notFullyIdle: false) while Swarm workers wait on background jobs
+    'swarm-coord': {
+      status: 1,
+      notFullyIdle: false,
+      lastModifiedTime: { seconds: nowSec - 40 }
+    },
+    // Swarm worker via subagentSpec.role: >60s behind parent (would previously be mis-pruned by movedOn)
+    'swarm-w1': {
+      parentConversationId: 'swarm-coord',
+      nestingDepth: 1,
+      status: 1,
+      notFullyIdle: true,
+      lastModifiedTime: { seconds: nowSec - 150 },
+      trajectoryMetadata: { subagentSpec: { role: 'Swarm Worker (worker-a)' } }
+    },
+    // Swarm worker via summary: >600s waiting on long background job (would previously be mis-pruned by longIdle)
+    'swarm-w2': {
+      parentConversationId: 'swarm-coord',
+      nestingDepth: 1,
+      status: 1,
+      notFullyIdle: true,
+      summary: 'Swarm Worker (worker-b)',
+      lastModifiedTime: { seconds: nowSec - 1800 }
+    },
+    // Swarm worker via spaced typeName while idle+notFullyIdle (>600s, hits isSwarmWorkerSummary directly)
+    'swarm-w3': {
+      parentConversationId: 'swarm-coord',
+      nestingDepth: 1,
+      status: 1,
+      notFullyIdle: true,
+      lastModifiedTime: { seconds: nowSec - 1800 },
+      trajectoryMetadata: { subagentSpec: { typeName: 'Swarm Worker', role: 'worker-c' } }
+    },
+    // Swarm worker via explicit boolean isSwarmWorker while idle+notFullyIdle (>600s)
+    'swarm-w4-flag': {
+      parentConversationId: 'swarm-coord',
+      nestingDepth: 1,
+      status: 1,
+      notFullyIdle: true,
+      isSwarmWorker: true,
+      lastModifiedTime: { seconds: nowSec - 2400 },
+      trajectoryMetadata: { subagentSpec: { role: 'worker-d' } }
+    },
+    // Localized Chinese (zh-CN / zh-TW with full-width parens) and Japanese Swarm workers across >600s
+    'swarm-zh': {
+      parentConversationId: 'swarm-coord',
+      nestingDepth: 1,
+      status: 1,
+      notFullyIdle: true,
+      summary: '蜂群成员（worker-zh）',
+      lastModifiedTime: { seconds: nowSec - 900 }
+    },
+    'swarm-ja': {
+      parentConversationId: 'swarm-coord',
+      nestingDepth: 1,
+      status: 1,
+      notFullyIdle: true,
+      summary: 'スウォームメンバー (worker-ja)',
+      lastModifiedTime: { seconds: nowSec - 900 }
+    },
+    // Orphaned Swarm worker beyond the 2h TTL must be pruned so global state never locks forever
+    'swarm-orphan-ttl': {
+      parentConversationId: 'swarm-coord',
+      nestingDepth: 1,
+      status: 1,
+      notFullyIdle: true,
+      lastModifiedTime: { seconds: nowSec - (2 * 3600 + 60) },
+      trajectoryMetadata: { subagentSpec: { role: 'Swarm Worker (stale-monitor)' } }
+    },
+    // Killed Swarm worker must stay excluded even with stale notFullyIdle
+    'swarm-killed': {
+      parentConversationId: 'swarm-coord',
+      nestingDepth: 1,
+      status: 1,
+      notFullyIdle: true,
+      killed: true,
+      lastModifiedTime: { seconds: nowSec - 10 },
+      trajectoryMetadata: { subagentSpec: { role: 'Swarm Worker (worker-old)' } }
+    },
+    // Fully idle Swarm worker (notFullyIdle: false) must NOT be counted as active
+    'swarm-idle': {
+      parentConversationId: 'swarm-coord',
+      nestingDepth: 1,
+      status: 1,
+      notFullyIdle: false,
+      lastModifiedTime: { seconds: nowSec - 10 },
+      trajectoryMetadata: { subagentSpec: { role: 'Swarm Worker (worker-done)' } }
+    },
+    // Regular subagent under a live Swarm worker must NOT be pruned just because top coordinator is idle
+    'swarm-helper': {
+      parentConversationId: 'swarm-w1',
+      nestingDepth: 2,
+      status: 1,
+      notFullyIdle: true,
+      lastModifiedTime: { seconds: nowSec - 180 },
+      trajectoryMetadata: { subagentSpec: { role: 'Codebase Researcher' } }
+    },
+    // Terminated Swarm intermediate ancestor (terminal terminationReason) must NOT shield zombie helper
+    'swarm-term-mid': {
+      parentConversationId: 'swarm-coord',
+      nestingDepth: 1,
+      status: 1,
+      notFullyIdle: true,
+      latestExecutorTerminationReason: 2,
+      lastModifiedTime: { seconds: nowSec - 50 },
+      trajectoryMetadata: { subagentSpec: { role: 'Swarm Worker (term-mid)' } }
+    },
+    'helper-under-term-swarm': {
+      parentConversationId: 'swarm-term-mid',
+      nestingDepth: 2,
+      status: 1,
+      notFullyIdle: true,
+      lastModifiedTime: { seconds: nowSec - 200 }
+    },
+    // Killed Swarm intermediate ancestor with stale status=2 must NOT shield zombie helper
+    'swarm-killed-st2': {
+      parentConversationId: 'swarm-coord',
+      nestingDepth: 1,
+      status: 2,
+      killed: true,
+      lastModifiedTime: { seconds: nowSec - 20 },
+      trajectoryMetadata: { subagentSpec: { role: 'Swarm Worker (killed-mid)' } }
+    },
+    'helper-under-killed-swarm': {
+      parentConversationId: 'swarm-killed-st2',
+      nestingDepth: 2,
+      status: 1,
+      notFullyIdle: true,
+      lastModifiedTime: { seconds: nowSec - 200 }
+    },
+    // Archived root conversation must prune stale Swarm workers so runningConversationIds/activeChildStatusMap never leak
+    'arch-coord': {
+      status: 1,
+      notFullyIdle: false,
+      annotations: { archived: true },
+      lastModifiedTime: { seconds: nowSec - 30 }
+    },
+    'arch-swarm-worker': {
+      parentConversationId: 'arch-coord',
+      nestingDepth: 1,
+      status: 1,
+      notFullyIdle: true,
+      lastModifiedTime: { seconds: nowSec - 120 },
+      trajectoryMetadata: { subagentSpec: { role: 'Swarm Worker (archived-w)' } }
+    },
+    // Top-level conversation whose title resembles a Swarm Worker label must NOT shield its zombie child
+    'top-misleading-title': {
+      status: 1,
+      notFullyIdle: true,
+      summary: 'Swarm Worker (debug notes)',
+      lastModifiedTime: { seconds: nowSec - 5 }
+    },
+    'zombie-under-top-title': {
+      parentConversationId: 'top-misleading-title',
+      nestingDepth: 1,
+      status: 1,
+      notFullyIdle: true,
+      lastModifiedTime: { seconds: nowSec - 180 }
+    },
+    // Non-Swarm parent waiting on user approval must NOT trigger 60s movedOn pruning on its background subagent
+    'parent-waiting-approval': {
+      status: 1,
+      waitingSteps: [1],
+      notFullyIdle: true,
+      lastModifiedTime: { seconds: nowSec - 5 }
+    },
+    'sub-under-waiting': {
+      parentConversationId: 'parent-waiting-approval',
+      nestingDepth: 1,
+      status: 1,
+      notFullyIdle: true,
+      lastModifiedTime: { seconds: nowSec - 180 },
+      trajectoryMetadata: { subagentSpec: { role: 'Background Runner' } }
+    },
+    // Non-Swarm parent actively generating (status=2) must NOT trigger 60s movedOn pruning on its background subagent
+    'parent-running-turn': {
+      status: 2,
+      notFullyIdle: true,
+      lastModifiedTime: { seconds: nowSec - 5 }
+    },
+    'sub-under-running': {
+      parentConversationId: 'parent-running-turn',
+      nestingDepth: 1,
+      status: 1,
+      notFullyIdle: true,
+      lastModifiedTime: { seconds: nowSec - 200 }
+    },
+    // Non-Swarm deadlock guard: once pruned in idle Turn 1, must NOT resurrect when parent enters Turn 2 (status=2) or waiting
+    'parent-turn-flicker': {
+      status: 1,
+      notFullyIdle: true,
+      lastModifiedTime: { seconds: nowSec - 10 }
+    },
+    'sub-turn-zombie': {
+      parentConversationId: 'parent-turn-flicker',
+      nestingDepth: 1,
+      status: 1,
+      notFullyIdle: true,
+      lastModifiedTime: { seconds: nowSec - 180 }
+    },
+    // Completed helper under live Swarm worker to verify executionState('swarm-w1') does NOT falsely suppress notFullyIdle
+    'swarm-w1-done-helper': {
+      parentConversationId: 'swarm-w1',
+      nestingDepth: 2,
+      status: 1,
+      terminationReason: 2,
+      lastModifiedTime: { seconds: nowSec - 300 }
+    }
+  };
+
+  let focusedAgentState = {
+    conversationId: 'swarm-w1',
+    status: 1,
+    executorMetadata: { terminationReason: 0 },
+    turns: [{ startStepIndex: 0 }],
+    trajectorySlice: {
+      stepsSlice: { startIndex: 0 },
+      stepsInSlice: [
+        { step: { case: 'userInput', value: {} }, status: 3 },
+        { step: { case: 'plannerResponse', value: { response: 'Waiting for remote job.' } }, status: 3 }
+      ]
+    }
+  };
+  const reduxStore = {
+    getState: () => ({ trajectorySummaries: { summaries } }),
+    dispatch() {}
+  };
+  const rootEl = {
+    '__reactFiber$swarm': {
+      tag: 10,
+      type: {},
+      memoizedProps: { value: { store: reduxStore } },
+      return: {
+        tag: 10,
+        type: {},
+        memoizedProps: { value: { cascadeContext: { state: { agentStateProvider: { getState: () => focusedAgentState } } } } },
+        return: null
+      }
+    }
+  };
+  let currentPath = '/c/swarm-coord';
+  const context = vm.createContext({
+    location: { get pathname() { return currentPath; } },
+    document: { querySelector: () => rootEl, querySelectorAll: () => [rootEl] }
+  });
+  vm.runInContext(readFileSync(new URL('../lib/native-client.js', import.meta.url), 'utf8'), context);
+  const adapter = context.__agyNativeAdapter;
+
+  const runningItems = JSON.parse(JSON.stringify(adapter.runningConversations()));
+  const byRoot = new Map(runningItems.map(item => [item.id, item]));
+  assert.equal(byRoot.get('swarm-coord')?.activeSubagents, 7, 'Must keep all 6 live Swarm workers + 1 active helper (excluding TTL orphan, killed, idle, terminated/killed helpers)');
+  assert.equal(byRoot.get('parent-waiting-approval')?.activeSubagents, 1, 'Must preserve background subagent while parent waits on approval');
+  assert.equal(byRoot.get('parent-running-turn')?.activeSubagents, 1, 'Must preserve background subagent while parent is running a turn');
+  assert.equal(byRoot.get('parent-turn-flicker')?.activeSubagents, 0, 'Must prune stale idle non-Swarm child when idle parent moved on >=60s');
+  assert.equal(byRoot.get('top-misleading-title')?.activeSubagents, 0, 'Top-level chat titled like Swarm Worker must not shield zombie child');
+  assert.equal(byRoot.has('arch-coord'), false, 'Archived coordinator must stay out of runningConversations');
+
+  const swarmSubs = Object.fromEntries(adapter.subagents('swarm-coord').map(s => [s.id, s.status]));
+  assert.deepEqual(swarmSubs, {
+    'swarm-w1': 'running',
+    'swarm-w2': 'running',
+    'swarm-w3': 'running',
+    'swarm-w4-flag': 'running',
+    'swarm-zh': 'running',
+    'swarm-ja': 'running',
+    'swarm-orphan-ttl': 'done',
+    'swarm-killed': 'killed',
+    'swarm-idle': 'done',
+    'swarm-helper': 'running',
+    'swarm-term-mid': 'done',
+    'helper-under-term-swarm': 'done',
+    'swarm-killed-st2': 'killed',
+    'helper-under-killed-swarm': 'done',
+    'swarm-w1-done-helper': 'done'
+  });
+
+  const runningIds = new Set(adapter.runningConversationIds());
+  for (const id of ['swarm-w1', 'swarm-w2', 'swarm-w3', 'swarm-w4-flag', 'swarm-zh', 'swarm-ja', 'swarm-helper', 'sub-under-waiting', 'sub-under-running']) {
+    assert.equal(runningIds.has(id), true, `Expected active ID ${id}`);
+  }
+  for (const id of ['swarm-orphan-ttl', 'swarm-killed', 'swarm-idle', 'swarm-term-mid', 'helper-under-term-swarm', 'swarm-killed-st2', 'helper-under-killed-swarm', 'arch-coord', 'arch-swarm-worker', 'zombie-under-top-title', 'sub-turn-zombie']) {
+    assert.equal(runningIds.has(id), false, `Expected inactive ID ${id}`);
+  }
+
+  // activeChildStatusMap agrees with archived/TTL/terminated/killed pruning
+  const childMap = adapter.activeChildStatusMap(['swarm-coord', 'arch-coord'], 'swarm-coord');
+  assert.equal(childMap.get('swarm-w1'), 'running');
+  assert.equal(childMap.get('swarm-w3'), 'running');
+  assert.equal(childMap.get('swarm-w4-flag'), 'running');
+  assert.equal(childMap.has('arch-swarm-worker'), false);
+  assert.equal(childMap.has('arch-coord'), false);
+  assert.equal(childMap.has('swarm-orphan-ttl'), false);
+  assert.equal(childMap.has('helper-under-term-swarm'), false);
+  assert.equal(childMap.has('helper-under-killed-swarm'), false);
+
+  // Opening a live Swarm worker tab directly must NOT trigger staleNotFullyIdle suppression
+  currentPath = '/c/swarm-w1';
+  const swExec = JSON.parse(JSON.stringify(adapter.executionState('swarm-w1')));
+  assert.equal(swExec.notFullyIdle, true, 'Live Swarm worker tab keeps notFullyIdle despite completed child helper');
+  assert.equal(swExec.staleNotFullyIdle, undefined);
+  currentPath = '/c/swarm-coord';
+
+  // Anti-flicker: sub-turn-zombie pruned in Turn 1 must stay 'done' when parent starts Turn 2 (status=2) or waits on approval
+  summaries['parent-turn-flicker'] = { status: 2, notFullyIdle: true, lastModifiedTime: { seconds: nowSec - 2 } };
+  assert.equal(adapter.subagents('parent-turn-flicker').find(s => s.id === 'sub-turn-zombie')?.status, 'done');
+  assert.equal(new Set(adapter.runningConversationIds()).has('sub-turn-zombie'), false);
+  summaries['parent-turn-flicker'] = { status: 1, waitingSteps: [1], notFullyIdle: true, lastModifiedTime: { seconds: nowSec - 1 } };
+  assert.equal(adapter.subagents('parent-turn-flicker').find(s => s.id === 'sub-turn-zombie')?.status, 'done');
+
+  // Real wakeup (newer lastModifiedTime or status=2) clears pruned cache and restores active status
+  summaries['sub-turn-zombie'] = { ...summaries['sub-turn-zombie'], lastModifiedTime: { seconds: nowSec - 1 } };
+  assert.equal(adapter.subagents('parent-turn-flicker').find(s => s.id === 'sub-turn-zombie')?.status, 'running');
+
+  adapter.dispose();
+});
+
+test('a Swarm worker left over from before Antigravity restarted does not count as running', () => {
+  const nowSec = Math.floor(Date.now() / 1000);
+  const worker = age => ({
+    parentConversationId: 'coord', nestingDepth: 1, status: 1, notFullyIdle: true,
+    lastModifiedTime: { seconds: nowSec - age },
+    trajectoryMetadata: { subagentSpec: { role: 'Swarm Worker (a)' } }
+  });
+  const summaries = {
+    coord: { status: 1, notFullyIdle: false, lastModifiedTime: { seconds: nowSec - 40 } },
+    before: worker(1200),
+    after: worker(700)
+  };
+  const store = { getState: () => ({ trajectorySummaries: { summaries } }), dispatch() {} };
+  const rootEl = { __reactFiber$swarm: { tag: 10, type: {}, memoizedProps: { value: { store } }, return: null } };
+  const runningIds = timeOrigin => {
+    const context = vm.createContext({
+      performance: { timeOrigin, now: () => 0 },
+      location: { pathname: '/c/coord' },
+      document: { querySelector: () => rootEl, querySelectorAll: () => [rootEl] }
+    });
+    vm.runInContext(readFileSync(new URL('../lib/native-client.js', import.meta.url), 'utf8'), context);
+    const ids = [...context.__agyNativeAdapter.runningConversationIds()].sort();
+    context.__agyNativeAdapter.dispose();
+    return ids;
+  };
+  assert.deepEqual(runningIds((nowSec - 900) * 1000).filter(id => id !== 'coord'), ['after']);
+  assert.deepEqual(runningIds((nowSec - 3600) * 1000).filter(id => id !== 'coord'), ['after', 'before']);
+});
+
 test('Antigravity 2.42+/2.43.0 official i18n: readLiveAgentState and refreshSidebarList work without English aria-labels', async t => {
   const { JSDOM } = await import('jsdom');
   const { window } = new JSDOM(`

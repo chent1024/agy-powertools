@@ -325,6 +325,20 @@ Start-Process "$env:LOCALAPPDATA\Programs\antigravity\Antigravity.exe" -Argument
 
 ## 更新日誌
 
+### v2.20.31
+
+**問題修復**
+- **ai** 修復 AI 服務只支援串流輸出，或使用部分會先思考的模型時，意圖預測和提示詞增強沒有結果的問題 (#952, PR #953)
+- **privacy** 修復貼上的請求中帶有 Cookie 或部分登入權杖時，傳送給 AI 服務前沒有遮蔽的問題 (#955, PR #956)
+
+### v2.20.30
+
+**問題修復**
+- **subagents** 修復 Swarm 成員等待背景任務時，側欄顯示的子任務數量偏少的問題 (PR #948)
+- **subagents** 修復 Codex 子智慧體面板在呼叫工具後，把同一段文字顯示兩遍的問題 (#945, PR #946)
+- **requests** 修復視窗較窄時，請求事件表格需要左右捲動才能看全的問題 (#950)
+- **files** 修復預覽 CSV 時，儲存格內有引號會讓後面的內容擠進同一格的問題 (PR #944)
+
 ### v2.20.29
 
 **新功能**
@@ -335,6 +349,9 @@ Start-Process "$env:LOCALAPPDATA\Programs\antigravity\Antigravity.exe" -Argument
 - **sidebar** 修復滑鼠停在側欄對話上時，懸浮卡片後面短暫露出原版卡片的問題 (#938)
 - **requests** 修復部分語言下，請求事件表格的文字互相重疊的問題 (#939, PR #940)
 - **files** 修復預覽 CSV 時，儲存格內有換行可能導致分欄錯誤的問題 (PR #935)
+
+<details>
+<summary>v2.20.28 / v2.20.0</summary>
 
 ### v2.20.28
 
@@ -356,9 +373,6 @@ Start-Process "$env:LOCALAPPDATA\Programs\antigravity\Antigravity.exe" -Argument
 - **accounts** 修復額度用完的提示不是英文時，可能不會自動切換帳號的問題
 - **subagents** 修復 Kimi K3、GLM-5.4、MiniMax M4 和 Qwen4 的上下文長度被顯示得過小，並可能過早壓縮的問題 (#912)
 - **subagents** 修復伴生外掛啟動較慢時，它的子智能體模型清單無法載入的問題 (#909)
-
-<details>
-<summary>v2.20.26 / v2.20.0</summary>
 
 ### v2.20.26
 

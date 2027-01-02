@@ -325,6 +325,20 @@ Start-Process "$env:LOCALAPPDATA\Programs\antigravity\Antigravity.exe" -Argument
 
 ## 변경 이력
 
+### v2.20.31
+
+**버그 수정**
+- **ai** AI 서비스가 스트리밍 출력만 지원하거나 먼저 생각하는 일부 모델을 사용할 때 의도 예측과 프롬프트 향상 결과가 나오지 않던 문제를 수정했습니다 (#952, PR #953)
+- **privacy** 붙여넣은 요청에 있는 쿠키와 일부 로그인 토큰이 AI 서비스로 전송되기 전에 가려지지 않던 문제를 수정했습니다 (#955, PR #956)
+
+### v2.20.30
+
+**버그 수정**
+- **subagents** Swarm 구성원이 백그라운드 작업을 기다리는 동안 사이드바의 하위 작업 수가 적게 표시되던 문제를 수정했습니다 (PR #948)
+- **subagents** Codex 하위 에이전트 패널에서 도구 호출 후 같은 글이 두 번 표시되던 문제를 수정했습니다 (#945, PR #946)
+- **requests** 창이 좁을 때 요청 표를 가로로 스크롤해야 하던 문제를 수정했습니다 (#950)
+- **files** 셀에 따옴표가 있는 CSV를 미리 볼 때 이후 내용이 한 셀에 몰리던 문제를 수정했습니다 (PR #944)
+
 ### v2.20.29
 
 **새 기능**
@@ -335,6 +349,9 @@ Start-Process "$env:LOCALAPPDATA\Programs\antigravity\Antigravity.exe" -Argument
 - **sidebar** 사이드바 대화에 마우스를 올리면 미리보기 카드 뒤에 기본 카드가 잠깐 보이던 문제를 수정했습니다 (#938)
 - **requests** 일부 언어에서 요청 표의 글자가 겹치던 문제를 수정했습니다 (#939, PR #940)
 - **files** 셀에 줄바꿈이 있는 CSV를 미리 볼 때 열이 잘못 나뉠 수 있던 문제를 수정했습니다 (PR #935)
+
+<details>
+<summary>v2.20.28 / v2.20.0</summary>
 
 ### v2.20.28
 
@@ -356,9 +373,6 @@ Start-Process "$env:LOCALAPPDATA\Programs\antigravity\Antigravity.exe" -Argument
 - **accounts** 할당량 소진 메시지가 영어가 아닐 때 계정이 자동으로 전환되지 않을 수 있는 문제 수정
 - **subagents** Kimi K3, GLM-5.4, MiniMax M4, Qwen4의 컨텍스트 길이가 너무 작게 표시되고 너무 일찍 압축될 수 있는 문제 수정 (#912)
 - **subagents** 컴패니언 플러그인이 느리게 시작될 때 해당 서브에이전트 모델 목록을 불러오지 못하는 문제 수정 (#909)
-
-<details>
-<summary>v2.20.26 / v2.20.0</summary>
 
 ### v2.20.26
 

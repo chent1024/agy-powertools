@@ -325,6 +325,20 @@ Les extensions ci-dessous sont maintenues et publiées indépendamment par des a
 
 ## Historique des versions
 
+### v2.20.31
+
+**Corrections**
+- **ai** Correction de la prédiction d’intention et de l’amélioration de prompt qui ne renvoyaient rien lorsque le service d’IA n’accepte que le streaming, ou avec certains modèles qui réfléchissent d’abord (#952, PR #953)
+- **privacy** Correction des cookies et de certains jetons de connexion qui n’étaient pas masqués dans les requêtes collées avant l’envoi au service d’IA (#955, PR #956)
+
+### v2.20.30
+
+**Corrections**
+- **subagents** Correction du nombre de sous-tâches trop bas dans la barre latérale lorsque des membres Swarm attendent des tâches en arrière-plan (PR #948)
+- **subagents** Correction du panneau de sous-agent Codex qui affichait deux fois le même texte après un appel d’outil (#945, PR #946)
+- **requests** Correction du tableau des requêtes qui imposait un défilement horizontal dans les fenêtres étroites (#950)
+- **files** Correction des aperçus CSV qui plaçaient la suite du fichier dans une seule cellule lorsqu’une cellule contient un guillemet (PR #944)
+
 ### v2.20.29
 
 **Nouveautés**
@@ -335,6 +349,9 @@ Les extensions ci-dessous sont maintenues et publiées indépendamment par des a
 - **sidebar** Correction de la carte d’origine d’Antigravity brièvement visible derrière la carte de survol de la barre latérale (#938)
 - **requests** Correction des textes qui se chevauchaient dans le tableau des requêtes dans certaines langues (#939, PR #940)
 - **files** Correction des aperçus CSV qui séparaient mal les colonnes lorsqu’une cellule contient des retours à la ligne (PR #935)
+
+<details>
+<summary>v2.20.28 / v2.20.0</summary>
 
 ### v2.20.28
 
@@ -356,9 +373,6 @@ Les extensions ci-dessous sont maintenues et publiées indépendamment par des a
 - **accounts** Correction du compte qui pouvait ne pas changer automatiquement lorsque le message de quota épuisé n’est pas en anglais
 - **subagents** Correction de la longueur de contexte trop faible affichée pour Kimi K3, GLM-5.4, MiniMax M4 et Qwen4, qui pouvait aussi provoquer une compression trop précoce (#912)
 - **subagents** Correction des modèles de sous-agents d’un plugin compagnon qui ne se chargeaient pas lorsque celui-ci démarre lentement (#909)
-
-<details>
-<summary>v2.20.26 / v2.20.0</summary>
 
 ### v2.20.26
 

@@ -325,6 +325,20 @@ Các tiện ích dưới đây do tác giả cộng đồng duy trì và phát h
 
 ## Lịch sử phiên bản
 
+### v2.20.31
+
+**Sửa lỗi**
+- **ai** Sửa lỗi dự đoán ý định và cải thiện prompt không có kết quả khi dịch vụ AI chỉ hỗ trợ xuất theo luồng, hoặc với một số mô hình suy nghĩ trước (#952, PR #953)
+- **privacy** Sửa lỗi cookie và một số mã đăng nhập trong yêu cầu được dán không được che trước khi gửi đến dịch vụ AI (#955, PR #956)
+
+### v2.20.30
+
+**Sửa lỗi**
+- **subagents** Sửa lỗi thanh bên hiển thị thiếu số tác vụ con khi các thành viên Swarm đang chờ tác vụ nền (PR #948)
+- **subagents** Sửa lỗi bảng tác nhân phụ Codex hiển thị cùng một đoạn văn bản hai lần sau khi gọi công cụ (#945, PR #946)
+- **requests** Sửa lỗi phải cuộn ngang bảng yêu cầu khi cửa sổ hẹp (#950)
+- **files** Sửa lỗi xem trước CSV dồn phần còn lại của tệp vào một ô khi trong ô có dấu ngoặc kép (PR #944)
+
 ### v2.20.29
 
 **Tính năng mới**
@@ -335,6 +349,9 @@ Các tiện ích dưới đây do tác giả cộng đồng duy trì và phát h
 - **sidebar** Sửa lỗi thẻ gốc của Antigravity hiện ra thoáng qua phía sau thẻ xem trước ở thanh bên (#938)
 - **requests** Sửa lỗi chữ chồng lên nhau trong bảng yêu cầu ở một số ngôn ngữ (#939, PR #940)
 - **files** Sửa lỗi xem trước CSV chia cột sai khi trong ô có xuống dòng (PR #935)
+
+<details>
+<summary>v2.20.28 / v2.20.0</summary>
 
 ### v2.20.28
 
@@ -356,9 +373,6 @@ Các tiện ích dưới đây do tác giả cộng đồng duy trì và phát h
 - **accounts** Sửa lỗi tài khoản có thể không tự động chuyển khi thông báo hết hạn mức không phải tiếng Anh
 - **subagents** Sửa lỗi độ dài ngữ cảnh của Kimi K3, GLM-5.4, MiniMax M4 và Qwen4 hiển thị quá nhỏ và có thể bị nén quá sớm (#912)
 - **subagents** Sửa lỗi không tải được danh sách mô hình tác tử phụ của plugin đồng hành khi plugin khởi động chậm (#909)
-
-<details>
-<summary>v2.20.26 / v2.20.0</summary>
 
 ### v2.20.26
 

@@ -325,6 +325,20 @@ Start-Process "$env:LOCALAPPDATA\Programs\antigravity\Antigravity.exe" -Argument
 
 ## 変更履歴
 
+### v2.20.31
+
+**不具合修正**
+- **ai** AI サービスがストリーミング出力のみに対応している場合や、先に思考する一部のモデルで、意図予測とプロンプト強化の結果が出ない問題を修正 (#952, PR #953)
+- **privacy** 貼り付けたリクエストに含まれる Cookie や一部のログイントークンが、AI サービスへの送信前に伏せられない問題を修正 (#955, PR #956)
+
+### v2.20.30
+
+**不具合修正**
+- **subagents** Swarm メンバーがバックグラウンドタスクを待っている間、サイドバーのサブタスク数が少なく表示される問題を修正 (PR #948)
+- **subagents** Codex サブエージェントのパネルで、ツール呼び出しの後に同じ文章が 2 回表示される問題を修正 (#945, PR #946)
+- **requests** ウィンドウの幅が狭いと、リクエスト一覧を横にスクロールしないと全体を見られない問題を修正 (#950)
+- **files** セル内に引用符がある CSV をプレビューすると、以降の内容が 1 つのセルにまとまる問題を修正 (PR #944)
+
 ### v2.20.29
 
 **新機能**
@@ -335,6 +349,9 @@ Start-Process "$env:LOCALAPPDATA\Programs\antigravity\Antigravity.exe" -Argument
 - **sidebar** サイドバーの会話にカーソルを合わせると、ホバーカードの後ろに標準のカードが一瞬見える問題を修正 (#938)
 - **requests** 一部の言語で、リクエスト一覧の文字が重なる問題を修正 (#939, PR #940)
 - **files** セル内に改行がある CSV をプレビューすると、列が正しく分割されないことがある問題を修正 (PR #935)
+
+<details>
+<summary>v2.20.28 / v2.20.0</summary>
 
 ### v2.20.28
 
@@ -356,9 +373,6 @@ Start-Process "$env:LOCALAPPDATA\Programs\antigravity\Antigravity.exe" -Argument
 - **accounts** クォータを使い切ったときのメッセージが英語でない場合、アカウントが自動で切り替わらないことがある問題を修正
 - **subagents** Kimi K3、GLM-5.4、MiniMax M4、Qwen4 のコンテキスト長が小さく表示され、早すぎる圧縮が起こることがある問題を修正 (#912)
 - **subagents** コンパニオンプラグインの起動が遅いと、そのサブエージェントのモデル一覧を読み込めない問題を修正 (#909)
-
-<details>
-<summary>v2.20.26 / v2.20.0</summary>
 
 ### v2.20.26
 

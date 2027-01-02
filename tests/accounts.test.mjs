@@ -6782,6 +6782,32 @@ test('Subagent drawer keeps its in-flight detail across a status flip and restor
   assert.equal(ui.collectText(ui.find(tree, 'agy-subws-prompt-0')), 'Prompt New snapshot', 'the unmounted drawer cannot replace newer cached detail');
 });
 
+test('Subagent drawer does not repeat a commentary message that precedes a tool call', () => {
+  const session = {
+    sessionId: 'sub_commentary',
+    role: 'Reader',
+    backend: 'codex',
+    status: 'running',
+    turns: [{
+      prompt: 'Check the files',
+      status: 'running',
+      steps: [
+        { text: 'I will read the files first.', toolCalls: [] },
+        { text: '', toolCalls: [{ id: 'tc-1', name: 'run_command', args: { command: 'ls' }, ok: true }] }
+      ],
+      finalText: 'I will read the files first.'
+    }]
+  };
+  const ui = createPanelHarness(null, { enabled: true, language: 'en-US', externalSubagents: true }, {
+    useEffect: () => {},
+    externalWorkers: () => ({ active: [session], recent: [] }),
+    externalWorkerDetail: () => session
+  });
+  const tree = ui.renderSubagentWorkspace({ initialSessionId: session.sessionId });
+  assert.equal(ui.collectText(ui.find(tree, 'agy-subws-step-text-0-0')), 'I will read the files first.');
+  assert.equal(ui.find(tree, 'agy-subws-final-0'), null);
+});
+
 test('Subagent drawer shows loading on the first frame for a known session without list or detail', () => {
   const ui = createPanelHarness(null, { enabled: true, language: 'zh-CN', externalSubagents: true }, {
     useEffect: () => {},

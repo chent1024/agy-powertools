@@ -846,7 +846,7 @@ test('completeText handles all 4 protocols and filters thinking / reasoning bloc
       const payload = JSON.parse(init.body);
       assert.equal(payload.model, 'gpt-4.1-mini');
       assert.equal(payload.instructions, 'Translate cleanly.');
-      assert.equal(payload.input, 'Hello');
+      assert.deepEqual(payload.input, [{ role: 'user', content: 'Hello' }]);
       assert.equal(payload.max_output_tokens, 64);
       assert.equal(payload.temperature, 0.1);
       assert.equal(payload.stream, false);
@@ -955,6 +955,152 @@ test('completeText handles all 4 protocols and filters thinking / reasoning bloc
     err => err.code === 'api-key-required'
   );
   assert.equal(called, false);
+});
+
+test('Issue #952: completeText retries a refused non-stream request once as a stream', async () => {
+  const request = { protocol: 'openai-responses', model: 'gpt-4.1-mini', prompt: 'Hello', apiKey: 'sk-406' };
+  const refuse = () => makeJsonResponse({ error: { message: 'Not acceptable' } }, { status: 406 });
+  const run = async (streamResponse, options = {}) => {
+    const calls = [];
+    const result = await completeText({
+      ...request,
+      ...options,
+      fetcher: async (_url, init) => {
+        const payload = JSON.parse(init.body);
+        calls.push([payload.stream, init.headers.Accept]);
+        return payload.stream ? streamResponse() : refuse();
+      }
+    });
+    assert.deepEqual(calls, [[false, 'application/json'], [true, 'text/event-stream']]);
+    return result;
+  };
+  const sse = (...events) => () => makeWebStreamResponse(events.map(event => `data: ${JSON.stringify(event)}\n\n`));
+
+  assert.equal(await run(sse(
+    { type: 'response.output_text.delta', delta: 'Run the ' },
+    { type: 'response.output_text.delta', delta: 'tests' },
+    { type: 'response.completed', response: { status: 'completed' } }
+  )), 'Run the tests');
+
+  // The retry may also be answered with JSON, whether or not it is labelled as JSON.
+  assert.equal(await run(() => makeJsonResponse({ output_text: 'From JSON' })), 'From JSON');
+  assert.equal(await run(() => makeWebStreamResponse(['{"output_text":\n', '"Unlabelled"}'])), 'Unlabelled');
+
+  // Response metadata matches the non-stream result on every protocol.
+  for (const [protocol, events, finishReason] of [
+    ['openai', [{ choices: [{ delta: { content: '<think>plan</think>Hi' } }] }, { choices: [{ delta: {}, finish_reason: 'length' }] }], 'length'],
+    ['openai-responses', [
+      { type: 'response.output_text.delta', delta: '<think>plan</think>Hi' },
+      { type: 'response.incomplete', response: { status: 'incomplete', incomplete_details: { reason: 'max_output_tokens' } } }
+    ], 'max_output_tokens'],
+    ['anthropic', [
+      { type: 'content_block_delta', delta: { type: 'text_delta', text: '<think>plan</think>Hi' } },
+      { type: 'message_delta', delta: { stop_reason: 'max_tokens' } },
+      { type: 'message_stop' }
+    ], 'max_tokens']
+  ]) {
+    assert.deepEqual(await run(sse(...events), { protocol, includeResponseMetadata: true }), { text: 'Hi', thinking: 'plan', finishReason });
+  }
+
+  // Failures of the retry keep the usual error codes instead of returning empty text.
+  await assert.rejects(run(() => makeWebStreamResponse(['<html>Bad gateway</html>'])), { code: 'invalid-json' });
+  await assert.rejects(run(sse({ type: 'response.failed', response: { error: { message: 'Overloaded' } } })), { code: 'provider-error' });
+  await assert.rejects(run(refuse), { code: 'http-error', status: 406 });
+  const stalled = () => ({ ok: true, status: 200, headers: { 'content-type': 'text/event-stream' }, body: new ReadableStream({}) });
+  await assert.rejects(run(stalled, { timeoutMs: 50 }), { name: 'TimeoutError', code: 'TIMEOUT' });
+  const ac = new AbortController();
+  await assert.rejects(run(() => {
+    setTimeout(() => ac.abort(), 10);
+    return stalled();
+  }, { signal: ac.signal }), { name: 'AbortError' });
+});
+
+test('Issue #952: completeText remembers a stream-only proxy and recovers when the proxy changes', async () => {
+  const calls = [];
+  let accepts = 'stream';
+  const fetcher = async (_url, init) => {
+    const { stream } = JSON.parse(init.body);
+    calls.push(stream);
+    if (accepts === 'neither' || (accepts !== 'both' && stream !== (accepts === 'stream'))) return makeJsonResponse({ error: { message: 'Not acceptable' } }, { status: 406 });
+    return stream
+      ? makeWebStreamResponse(['data: {"type":"response.output_text.delta","delta":"OK"}\n\n', 'data: {"type":"response.completed","response":{"status":"completed"}}\n\n'])
+      : makeJsonResponse({ output_text: 'OK' });
+  };
+  const run = async (model = 'gpt-4.1-mini') => {
+    calls.length = 0;
+    assert.equal(await completeText({ protocol: 'openai-responses', model, prompt: 'Hello', apiKey: 'sk-406', fetcher }), 'OK');
+    return [...calls];
+  };
+  assert.deepEqual(await run(), [false, true]);
+  assert.deepEqual(await run(), [true], 'the refusal is not repeated');
+  assert.deepEqual(await run('gpt-4.1'), [false, true], 'another model is checked on its own');
+
+  // The proxy now refuses streams instead: switch back once and forget the old result.
+  accepts = 'json';
+  assert.deepEqual(await run(), [true, false]);
+  assert.deepEqual(await run(), [false]);
+
+  // A refusal of both forms is not remembered.
+  accepts = 'neither';
+  await assert.rejects(run(), { code: 'http-error', status: 406 });
+  accepts = 'both';
+  assert.deepEqual(await run(), [false]);
+});
+
+test('Issue #952: completeText stays non-streaming when accepted and only retries HTTP 406', async () => {
+  const request = { protocol: 'openai-responses', model: 'gpt-4.1-mini', prompt: 'Hello', apiKey: 'sk-json' };
+  const streams = [];
+  const fetcher = response => async (_url, init) => {
+    streams.push(JSON.parse(init.body).stream);
+    return response;
+  };
+  assert.equal(await completeText({ ...request, fetcher: fetcher(makeJsonResponse({ output_text: 'OK' })) }), 'OK');
+  await assert.rejects(completeText({ ...request, fetcher: fetcher(makeJsonResponse({}, { status: 503 })) }), { code: 'http-error', status: 503 });
+  assert.deepEqual(streams, [false, false]);
+});
+
+test('Issue #952: OpenAI Responses requests send input as a message list', () => {
+  for (const stream of [false, true]) {
+    const { init } = buildCompletionRequest({
+      endpoint: { protocol: 'openai-responses', baseUrl: 'https://relay.example.com/v1' },
+      model: 'gpt-4.1-mini', prompt: 'Hello', stream
+    });
+    assert.deepEqual(JSON.parse(init.body).input, [{ role: 'user', content: 'Hello' }]);
+  }
+});
+
+test('Issue #952: intent prediction gives reasoning models the higher token limit', async () => {
+  const predictor = createIntentPredictor();
+  for (const [model, options, expected] of [
+    ['GLM-5.3-Flash', {}, 1024],
+    ['zai-org/GLM-5.3-Flash', {}, 1024],
+    ['DeepSeek-V4.1-Flash-1017', {}, 1024],
+    ['gpt-4.1-mini', {}, 256],
+    ['glm-4-flash', {}, 256],
+    ['deepseek-chat', {}, 256],
+    // Model metadata takes precedence over the model name.
+    ['custom-model', { modelMeta: { reasoningEfforts: ['low', 'high'] } }, 1024],
+    ['custom-model', { modelMeta: { reasoningEfforts: ['none'] } }, 256],
+    ['GLM-5.3-Flash', { modelMeta: { reasoningEfforts: [] } }, 256],
+    ['GLM-5.3-Flash', { modelMeta: { contextWindow: 200_000 } }, 1024],
+    // An explicit effort still raises the limit and is sent.
+    ['gpt-4.1-mini', { reasoningEffort: 'low' }, 1024]
+  ]) {
+    predictor.clear();
+    let payload;
+    const result = await predictor.predict({
+      conversationId: 'issue-952', turnId: 'turn', language: 'en',
+      turns: [{ user: 'Build the backend.', assistant: 'The backend is ready.' }],
+      aiConfig: { provider: 'openai', model, apiKey: 'test-key', ...options },
+      fetcher: async (_url, init) => {
+        payload = JSON.parse(init.body);
+        return makeJsonResponse({ choices: [{ message: { content: 'Run the tests' } }] });
+      }
+    });
+    assert.equal(result.suggestion, 'Run the tests');
+    assert.equal(payload.max_tokens, expected, `${model} ${JSON.stringify(options)}`);
+    assert.equal(payload.reasoning_effort, options.reasoningEffort);
+  }
 });
 
 test('completeText passes strictProxy: true to createProxyFetcher and fails closed without bypassing dead proxy', async () => {
